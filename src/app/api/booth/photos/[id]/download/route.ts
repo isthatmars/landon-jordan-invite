@@ -7,6 +7,12 @@ import { BOOTH_GUEST_MESSAGES, guestSafeBoothError } from "@/lib/booth/guestMess
 import { readBoothSessionFromRequest } from "@/lib/booth/session";
 import { getObject, parseStoredRef } from "@/lib/booth/storage";
 
+/**
+ * Guest downloads require a verified booth session (email OTP).
+ * Anonymous draft ownership alone is not enough — verify first, then download.
+ * After verify, anon drafts in this browser are claimed to the guest (same as gallery save).
+ * Admins and publicly approved gallery photos remain accessible without guest OTP.
+ */
 export async function GET(
   request: Request,
   ctx: { params: Promise<{ id: string }> },
@@ -18,13 +24,6 @@ export async function GET(
   const isAdmin = requireAdminFromRequest(request);
   const auth = await readBoothSessionFromRequest(request);
   const isPublicApproved = photo.status === "approved";
-
-  if (!isAdmin && !isPublicApproved && isDraftExpired(photo)) {
-    return NextResponse.json(
-      { error: "This draft expired. Create a new photo in the booth." },
-      { status: 410 },
-    );
-  }
 
   if (!isAdmin && !isPublicApproved) {
     if (!auth) {
@@ -55,6 +54,12 @@ export async function GET(
         rsvpId: auth.guest.rsvpId,
       });
     }
+  }
+  if (!isAdmin && !isPublicApproved && isDraftExpired(photo)) {
+    return NextResponse.json(
+      { error: "This draft expired. Create a new photo in the booth." },
+      { status: 410 },
+    );
   }
 
   const ref = parseStoredRef(photo.rawPath) || parseStoredRef(photo.brandedPath);

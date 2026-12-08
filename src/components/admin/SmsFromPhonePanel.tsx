@@ -7,15 +7,15 @@ import {
   defaultPartySmsBody,
   detectSmsClientPlatform,
   formatPhonesForClipboard,
+  normalizePhoneForSms,
   pickPhoneRecipients,
   type SmsAudienceSegment,
+  type SmsSendMode,
   uniqueSmsPhones,
 } from "@/lib/sms-deep-link";
 import type { RsvpRecord, SiteContent } from "@/lib/types";
 
 type Flash = (msg: string, tone?: "ok" | "warn") => void;
-
-type SendMode = "group" | "oneByOne";
 
 export function SmsFromPhonePanel({
   rsvps,
@@ -31,9 +31,11 @@ export function SmsFromPhonePanel({
   const [segment, setSegment] = useState<SmsAudienceSegment>("attending");
   const [body, setBody] = useState(() => defaultPartySmsBody(content));
   const [forceIosLink, setForceIosLink] = useState(false);
-  const [sendMode, setSendMode] = useState<SendMode>("group");
+  const [sendMode, setSendMode] = useState<SmsSendMode>("group");
   const [oneByOneIndex, setOneByOneIndex] = useState(0);
+  const [autoAdvanceOnReturn, setAutoAdvanceOnReturn] = useState(true);
   const awaitingMessagesReturn = useRef(false);
+  const lastReturnHandledAt = useRef(0);
 
   const detected = useMemo(() => detectSmsClientPlatform(), []);
   const platform =
@@ -56,7 +58,7 @@ export function SmsFromPhonePanel({
   const phoneLabels = useMemo(() => {
     const map = new Map<string, string>();
     for (const r of recipients) {
-      const n = r.phone.replace(/\D/g, "");
+      const n = normalizePhoneForSms(r.phone);
       if (!n || map.has(n)) continue;
       const name = r.fullName?.trim() || [r.firstName, r.lastName].filter(Boolean).join(" ").trim();
       map.set(n, name || r.phone);
@@ -65,10 +67,7 @@ export function SmsFromPhonePanel({
   }, [recipients]);
 
   const labelForPhone = useCallback(
-    (phone: string) => {
-      const digits = phone.replace(/\D/g, "");
-      return phoneLabels.get(digits) ?? phone;
-    },
+    (phone: string) => phoneLabels.get(phone) ?? phone,
     [phoneLabels],
   );
 
@@ -132,15 +131,19 @@ export function SmsFromPhonePanel({
     [phones, body, platform, openSmsUrl, onFlash],
   );
 
-  const advanceOneByOne = useCallback(() => {
-    const next = oneByOneIndex + 1;
-    if (next >= phones.length) {
-      awaitingMessagesReturn.current = false;
-      onFlash("All numbers in this group — you’re done!", "ok");
-      return;
-    }
-    openOneByOneAt(next);
-  }, [oneByOneIndex, phones.length, openOneByOneAt, onFlash]);
+  const advanceOneByOne = useCallback(
+    (openMessages: boolean) => {
+      const next = oneByOneIndex + 1;
+      if (next >= phones.length) {
+        awaitingMessagesReturn.current = false;
+        onFlash("All numbers in this group — you’re done!", "ok");
+        return;
+      }
+      if (openMessages) openOneByOneAt(next);
+      else setOneByOneIndex(next);
+    },
+    [oneByOneIndex, phones.length, openOneByOneAt, onFlash],
+  );
 
   const skipOneByOne = useCallback(() => {
     const next = oneByOneIndex + 1;
@@ -155,20 +158,24 @@ export function SmsFromPhonePanel({
   }, [oneByOneIndex, phones.length, onFlash]);
 
   useEffect(() => {
-    if (sendMode !== "oneByOne") return;
+    if (sendMode !== "one-by-one") return;
 
     const onReturnToPage = () => {
-      if (!awaitingMessagesReturn.current) return;
+      if (document.visibilityState === "hidden") return;
+      if (!awaitingMessagesReturn.current || !autoAdvanceOnReturn) return;
+      const now = Date.now();
+      if (now - lastReturnHandledAt.current < 900) return;
+      lastReturnHandledAt.current = now;
       awaitingMessagesReturn.current = false;
-      advanceOneByOne();
+      advanceOneByOne(true);
     };
 
     const onVisibility = () => {
       if (document.visibilityState === "visible") onReturnToPage();
     };
 
-    const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) onReturnToPage();
+    const onPageShow = () => {
+      onReturnToPage();
     };
 
     const onWindowFocus = () => {
@@ -183,7 +190,7 @@ export function SmsFromPhonePanel({
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("focus", onWindowFocus);
     };
-  }, [sendMode, advanceOneByOne]);
+  }, [sendMode, autoAdvanceOnReturn, advanceOneByOne]);
 
   const oneByOneDone = phones.length > 0 && oneByOneIndex >= phones.length - 1;
 
@@ -218,13 +225,13 @@ export function SmsFromPhonePanel({
             type="radio"
             name="sms-send-mode"
             className="mt-1"
-            checked={sendMode === "oneByOne"}
-            onChange={() => setSendMode("oneByOne")}
+            checked={sendMode === "one-by-one"}
+            onChange={() => setSendMode("one-by-one")}
           />
           <span>
             <strong className="text-white font-semibold">One by one</strong> — each guest in their own
-            chat; when you come back to Safari after Send, the next guest opens automatically (use Next /
-            Skip anytime).
+            chat with the same message; use Next / Skip, or let the next guest open when you return from
+            Messages (toggle below).
           </span>
         </label>
       </fieldset>
@@ -274,12 +281,12 @@ export function SmsFromPhonePanel({
         <div className="text-sm text-violet-200 leading-relaxed space-y-2">
           <p>
             Tap <strong className="text-white font-semibold">Start one-by-one</strong> to open Messages
-            for the first guest. After you tap Send and switch back to Safari, the next guest opens
-            automatically.
+            for the first guest. After you tap Send and switch back to Safari, turn on auto-advance
+            below to open the next guest, or tap Next guest.
           </p>
           {phones.length > 0 && (
             <p className="text-neon-teal">
-              Now:{" "}
+              Text{" "}
               <strong className="text-white">
                 {Math.min(oneByOneIndex + 1, phones.length)} of {phones.length}
               </strong>
@@ -292,6 +299,14 @@ export function SmsFromPhonePanel({
               ) : null}
             </p>
           )}
+          <label className="inline-flex items-center gap-2 text-xs text-violet-300">
+            <input
+              type="checkbox"
+              checked={autoAdvanceOnReturn}
+              onChange={(e) => setAutoAdvanceOnReturn(e.target.checked)}
+            />
+            When I return from Messages, open the next guest automatically
+          </label>
         </div>
       )}
 
@@ -330,7 +345,7 @@ export function SmsFromPhonePanel({
               type="button"
               className="btn-pink-outline text-xs disabled:opacity-50"
               disabled={phones.length === 0 || oneByOneDone}
-              onClick={() => advanceOneByOne()}
+              onClick={() => advanceOneByOne(true)}
             >
               Next guest
             </button>
@@ -367,7 +382,7 @@ export function SmsFromPhonePanel({
       {sendMode === "group" && phones.length > 0 && phones.length <= 8 && (
         <p className="text-[10px] text-violet-400 break-all">Preview link: {smsUrl}</p>
       )}
-      {sendMode === "oneByOne" && singleSmsUrl && phones.length <= 8 && (
+      {sendMode === "one-by-one" && singleSmsUrl && phones.length <= 8 && (
         <p className="text-[10px] text-violet-400 break-all">Preview link: {singleSmsUrl}</p>
       )}
     </section>

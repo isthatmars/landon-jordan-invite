@@ -99,6 +99,7 @@ const TABS: {
 const TAB_SET = new Set<Tab>(TABS.map((t) => t.id));
 
 function viewFromSearchParam(raw: string | null): View {
+  if (raw === "sms") return "email";
   if (raw && TAB_SET.has(raw as Tab)) return raw as Tab;
   return "home";
 }

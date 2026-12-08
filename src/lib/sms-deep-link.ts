@@ -2,6 +2,9 @@ import type { MessageLog, RsvpRecord, SiteContent } from "@/lib/types";
 
 export type SmsAudienceSegment = "selected" | "attending" | "all" | "incomplete";
 
+/** Group MMS thread vs private one-recipient composer per send. */
+export type SmsSendMode = "group" | "one-by-one";
+
 export type SmsClientPlatform = "ios" | "android" | "unknown";
 
 function phoneDigits(phone: string): string {
@@ -103,6 +106,28 @@ export function buildGroupSmsUrl(opts: {
 
   if (encodedBody) return `sms://open?addresses=${addresses};?&body=${encodedBody}`;
   return `sms://open?addresses=${addresses}`;
+}
+
+/** Single-recipient composer — used for one-by-one texting on iOS. */
+export function buildSingleSmsUrl(opts: {
+  phone: string;
+  body?: string;
+  platform?: SmsClientPlatform;
+}): string | null {
+  const phones = dedupeNormalizedPhones([opts.phone]);
+  if (phones.length === 0) return null;
+  const address = phones[0]!;
+  const trimmedBody = opts.body?.trim();
+  const encodedBody = trimmedBody ? encodeURIComponent(trimmedBody) : "";
+  const platform = opts.platform ?? detectSmsClientPlatform();
+
+  if (platform === "android") {
+    if (encodedBody) return `sms:${address};?&body=${encodedBody}`;
+    return `sms:${address}`;
+  }
+
+  if (encodedBody) return `sms:${address}&body=${encodedBody}`;
+  return `sms:${address}`;
 }
 
 export function formatPhonesForClipboard(phones: string[]): string {

@@ -21,6 +21,7 @@ import type {
   Track,
   VideoItem,
 } from "@/lib/types";
+import { SmsFromPhonePanel } from "./SmsFromPhonePanel";
 
 type Tab = "rsvps" | "photos" | "content" | "tracks" | "videos" | "email" | "reminders";
 type View = Tab | "home";
@@ -83,7 +84,7 @@ const TABS: {
     label: "Email",
     accent: "green",
     explainer:
-      "One-off notes to guests. The full editable party email suite (confirmations, reminders, thank-you) lives under Templates.",
+      "Email guests from the site, open a group text on Kathy’s phone, or send a one-off note. Party templates live under Templates.",
   },
   {
     id: "reminders",
@@ -978,6 +979,12 @@ export function AdminApp() {
             history={messages.filter((m) => m.channel === "email")}
             emailLive={emailLive}
             busy={sending}
+          />
+          <SmsFromPhonePanel
+            rsvps={rsvps}
+            selectedIds={selected}
+            content={content}
+            onFlash={flash}
           />
         </div>
       )}

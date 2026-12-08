@@ -33,7 +33,8 @@ export function SmsFromPhonePanel({
   const [forceIosLink, setForceIosLink] = useState(false);
   const [sendMode, setSendMode] = useState<SmsSendMode>("group");
   const [oneByOneIndex, setOneByOneIndex] = useState(0);
-  const [autoAdvanceOnReturn, setAutoAdvanceOnReturn] = useState(true);
+  const [oneByOneStarted, setOneByOneStarted] = useState(false);
+  const [oneByOneFinished, setOneByOneFinished] = useState(false);
   const awaitingMessagesReturn = useRef(false);
   const lastReturnHandledAt = useRef(0);
 
@@ -87,6 +88,8 @@ export function SmsFromPhonePanel({
 
   useEffect(() => {
     setOneByOneIndex(0);
+    setOneByOneStarted(false);
+    setOneByOneFinished(false);
     awaitingMessagesReturn.current = false;
   }, [phones, segment, sendMode]);
 
@@ -126,6 +129,7 @@ export function SmsFromPhonePanel({
         return;
       }
       setOneByOneIndex(index);
+      setOneByOneStarted(true);
       openSmsUrl(url);
     },
     [phones, body, platform, openSmsUrl, onFlash],
@@ -136,7 +140,8 @@ export function SmsFromPhonePanel({
       const next = oneByOneIndex + 1;
       if (next >= phones.length) {
         awaitingMessagesReturn.current = false;
-        onFlash("All numbers in this group — you’re done!", "ok");
+        setOneByOneFinished(true);
+        onFlash("All guests texted — you’re done!", "ok");
         return;
       }
       if (openMessages) openOneByOneAt(next);
@@ -162,7 +167,7 @@ export function SmsFromPhonePanel({
 
     const onReturnToPage = () => {
       if (document.visibilityState === "hidden") return;
-      if (!awaitingMessagesReturn.current || !autoAdvanceOnReturn) return;
+      if (!awaitingMessagesReturn.current) return;
       const now = Date.now();
       if (now - lastReturnHandledAt.current < 900) return;
       lastReturnHandledAt.current = now;
@@ -174,25 +179,22 @@ export function SmsFromPhonePanel({
       if (document.visibilityState === "visible") onReturnToPage();
     };
 
-    const onPageShow = () => {
-      onReturnToPage();
-    };
-
-    const onWindowFocus = () => {
-      onReturnToPage();
-    };
-
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pageshow", onPageShow);
-    window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("pageshow", onReturnToPage);
+    window.addEventListener("focus", onReturnToPage);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pageshow", onPageShow);
-      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("pageshow", onReturnToPage);
+      window.removeEventListener("focus", onReturnToPage);
     };
-  }, [sendMode, autoAdvanceOnReturn, advanceOneByOne]);
+  }, [sendMode, advanceOneByOne]);
 
-  const oneByOneDone = phones.length > 0 && oneByOneIndex >= phones.length - 1;
+  const atLastGuest = phones.length > 0 && oneByOneIndex >= phones.length - 1;
+
+  const messageFieldLabel =
+    sendMode === "one-by-one"
+      ? "Message for every guest (edit here first — same text in each chat)"
+      : "Message (optional — edit before sending in Messages)";
 
   return (
     <section className="admin-panel border border-neon-teal/35 p-5 space-y-4">
@@ -229,15 +231,15 @@ export function SmsFromPhonePanel({
             onChange={() => setSendMode("one-by-one")}
           />
           <span>
-            <strong className="text-white font-semibold">One by one</strong> — each guest in their own
-            chat with the same message; use Next / Skip, or let the next guest open when you return from
-            Messages (toggle below).
+            <strong className="text-white font-semibold">One by one</strong> — same message to each
+            guest, one chat at a time. After Send, coming back to Safari opens the next guest
+            automatically.
           </span>
         </label>
       </fieldset>
 
       <label className="block">
-        <span className="label-muted">Message (optional — edit before sending in Messages)</span>
+        <span className="label-muted">{messageFieldLabel}</span>
         <textarea
           className="input-dark min-h-[100px]"
           value={body}
@@ -280,17 +282,23 @@ export function SmsFromPhonePanel({
       ) : (
         <div className="text-sm text-violet-200 leading-relaxed space-y-2">
           <p>
-            Tap <strong className="text-white font-semibold">Start one-by-one</strong> to open Messages
-            for the first guest. After you tap Send and switch back to Safari, turn on auto-advance
-            below to open the next guest, or tap Next guest.
+            Customize the message above, then tap{" "}
+            <strong className="text-white font-semibold">Send mass text</strong>. Messages opens for
+            guest 1 with that text pre-filled. Tap Send there, then switch back to Safari — the next
+            guest’s compose opens on its own with the same message.
           </p>
-          {phones.length > 0 && (
+          <p className="text-xs text-violet-400 leading-relaxed">
+            iOS can’t tell when you hit Send; auto-advance runs when you return to this page in the
+            browser. Use Next or Skip if the next chat doesn’t open.
+          </p>
+          {oneByOneStarted && phones.length > 0 && (
             <p className="text-neon-teal">
-              Text{" "}
               <strong className="text-white">
-                {Math.min(oneByOneIndex + 1, phones.length)} of {phones.length}
+                {oneByOneFinished
+                  ? `Finished — ${phones.length} of ${phones.length}`
+                  : `${oneByOneIndex + 1} of ${phones.length}`}
               </strong>
-              {currentPhone ? (
+              {currentPhone && !oneByOneFinished ? (
                 <>
                   {" "}
                   — <span className="text-white">{labelForPhone(currentPhone)}</span>{" "}
@@ -299,14 +307,6 @@ export function SmsFromPhonePanel({
               ) : null}
             </p>
           )}
-          <label className="inline-flex items-center gap-2 text-xs text-violet-300">
-            <input
-              type="checkbox"
-              checked={autoAdvanceOnReturn}
-              onChange={(e) => setAutoAdvanceOnReturn(e.target.checked)}
-            />
-            When I return from Messages, open the next guest automatically
-          </label>
         </div>
       )}
 
@@ -339,24 +339,28 @@ export function SmsFromPhonePanel({
               disabled={!singleSmsUrl || phones.length === 0}
               onClick={() => openOneByOneAt(oneByOneIndex)}
             >
-              {oneByOneIndex === 0 ? "Start one-by-one" : "Open Messages for this guest"}
+              {oneByOneStarted ? "Open Messages for this guest" : "Send mass text"}
             </button>
-            <button
-              type="button"
-              className="btn-pink-outline text-xs disabled:opacity-50"
-              disabled={phones.length === 0 || oneByOneDone}
-              onClick={() => advanceOneByOne(true)}
-            >
-              Next guest
-            </button>
-            <button
-              type="button"
-              className="btn-pink-outline text-xs disabled:opacity-50"
-              disabled={phones.length === 0 || oneByOneDone}
-              onClick={skipOneByOne}
-            >
-              Skip
-            </button>
+            {oneByOneStarted && (
+              <>
+                <button
+                  type="button"
+                  className="btn-pink-outline text-xs disabled:opacity-50"
+                  disabled={phones.length === 0 || atLastGuest}
+                  onClick={() => advanceOneByOne(true)}
+                >
+                  Next guest
+                </button>
+                <button
+                  type="button"
+                  className="btn-pink-outline text-xs disabled:opacity-50"
+                  disabled={phones.length === 0 || atLastGuest}
+                  onClick={skipOneByOne}
+                >
+                  Skip
+                </button>
+              </>
+            )}
           </>
         )}
         <button

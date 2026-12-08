@@ -7,7 +7,6 @@ import {
   detectSmsClientPlatform,
   formatPhonesForClipboard,
   pickPhoneRecipients,
-  smsRecipientWarnings,
   type SmsAudienceSegment,
   uniqueSmsPhones,
 } from "@/lib/sms-deep-link";
@@ -51,8 +50,6 @@ export function SmsFromPhonePanel({
     () => buildGroupSmsUrl({ phones, body, platform }),
     [phones, body, platform],
   );
-  const warnings = useMemo(() => smsRecipientWarnings(phones.length), [phones.length]);
-
   const copy = async (text: string, okMsg: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -115,31 +112,23 @@ export function SmsFromPhonePanel({
           : ""}
       </p>
 
-      <ul className="text-xs text-amber-200/95 space-y-1 list-disc pl-4">
-        {warnings.map((w) => (
-          <li key={w}>{w}</li>
-        ))}
-        <li>
-          iPhone uses a <strong className="text-amber-100">group MMS thread</strong> when there are
-          multiple recipients — guests may see each other’s numbers.
-        </li>
-        <li>
-          Link format on this device:{" "}
-          <span className="text-violet-300">
-            {platform === "android" ? "Android multi-recipient" : "iOS / Mac `open?addresses=`"}
-          </span>
-          {(detected === "unknown" || detected === "android") && (
-            <label className="ml-2 inline-flex items-center gap-1 text-violet-200">
-              <input
-                type="checkbox"
-                checked={forceIosLink || detected !== "android"}
-                onChange={(e) => setForceIosLink(e.target.checked)}
-              />
-              Use iPhone/Mac link (for Kathy)
-            </label>
-          )}
-        </li>
-      </ul>
+      <p className="text-sm text-violet-200 leading-relaxed">
+        Tap <strong className="text-white font-semibold">Text guests from this phone</strong> to open
+        Messages with this group filled in. Give it about{" "}
+        <strong className="text-white font-semibold">10 seconds</strong> for every contact to load,
+        adjust the message if you want, then tap Send.
+      </p>
+
+      {(detected === "unknown" || detected === "android") && (
+        <label className="inline-flex items-center gap-2 text-xs text-violet-300">
+          <input
+            type="checkbox"
+            checked={forceIosLink || detected !== "android"}
+            onChange={(e) => setForceIosLink(e.target.checked)}
+          />
+          Use iPhone/Mac link (for Kathy’s phone)
+        </label>
+      )}
 
       <div className="flex flex-wrap gap-2">
         <button

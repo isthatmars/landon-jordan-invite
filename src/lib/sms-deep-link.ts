@@ -1,4 +1,8 @@
+import { isRsvpComing } from "@/lib/rsvp-csv";
 import type { MessageLog, RsvpRecord, SiteContent } from "@/lib/types";
+
+/** iOS/Messages may refuse or stall when too many addresses are in one `sms://` link. */
+export const IOS_GROUP_SMS_SOFT_LIMIT = 25;
 
 export type SmsAudienceSegment = "selected" | "attending" | "all" | "incomplete";
 
@@ -20,6 +24,38 @@ export function normalizePhoneForSms(phone: string): string | null {
   return `+${d}`;
 }
 
+/** Digits-only form for Android `sms:` multi-recipient URIs (no `+`, US numbers → 10 digits). */
+export function phoneDigitsForSmsUri(e164: string): string {
+  const d = phoneDigits(e164);
+  if (d.length === 11 && d.startsWith("1")) return d.slice(1);
+  return d;
+}
+
+function encodeSmsAddressList(phones: string[], platform: SmsClientPlatform): string {
+  if (platform === "android") {
+    return phones.map(phoneDigitsForSmsUri).join(",");
+  }
+  return phones.map((p) => encodeURIComponent(p)).join(",");
+}
+
+export function pickSegmentRsvps(
+  rsvps: RsvpRecord[],
+  segment: SmsAudienceSegment | MessageLog["segment"],
+  ids?: string[],
+): RsvpRecord[] {
+  if (segment === "one" || segment === "selected") {
+    const set = new Set(ids || []);
+    return rsvps.filter((r) => set.has(r.id));
+  }
+  if (segment === "attending") {
+    return rsvps.filter((r) => isRsvpComing(r));
+  }
+  if (segment === "incomplete") {
+    return rsvps.filter((r) => r.abandoned || r.status === "incomplete");
+  }
+  return rsvps;
+}
+
 export function pickPhoneRecipients(
   rsvps: RsvpRecord[],
   segment: SmsAudienceSegment | MessageLog["segment"],
@@ -31,9 +67,7 @@ export function pickPhoneRecipients(
   }
   if (segment === "attending") {
     return rsvps.filter(
-      (r) =>
-        (r.status === "confirmed" || r.attend === "yes") &&
-        Boolean(normalizePhoneForSms(r.phone)),
+      (r) => isRsvpComing(r) && Boolean(normalizePhoneForSms(r.phone)),
     );
   }
   if (segment === "incomplete") {
@@ -94,13 +128,13 @@ export function buildGroupSmsUrl(opts: {
   const phones = dedupeNormalizedPhones(opts.phones);
   if (phones.length === 0) return null;
 
-  const addresses = phones.join(",");
   const trimmedBody = opts.body?.trim();
   const encodedBody = trimmedBody ? encodeURIComponent(trimmedBody) : "";
   const platform = opts.platform ?? detectSmsClientPlatform();
+  const addresses = encodeSmsAddressList(phones, platform);
 
   if (platform === "android") {
-    if (encodedBody) return `sms:${addresses};?&body=${encodedBody}`;
+    if (encodedBody) return `sms:${addresses}?body=${encodedBody}`;
     return `sms:${addresses}`;
   }
 
@@ -116,13 +150,14 @@ export function buildSingleSmsUrl(opts: {
 }): string | null {
   const phones = dedupeNormalizedPhones([opts.phone]);
   if (phones.length === 0) return null;
-  const address = phones[0]!;
+  const e164 = phones[0]!;
   const trimmedBody = opts.body?.trim();
   const encodedBody = trimmedBody ? encodeURIComponent(trimmedBody) : "";
   const platform = opts.platform ?? detectSmsClientPlatform();
+  const address = platform === "android" ? phoneDigitsForSmsUri(e164) : e164;
 
   if (platform === "android") {
-    if (encodedBody) return `sms:${address};?&body=${encodedBody}`;
+    if (encodedBody) return `sms:${address}?body=${encodedBody}`;
     return `sms:${address}`;
   }
 

@@ -41,6 +41,9 @@ export function SmsFromPhonePanel({
   const [oneByOneIndex, setOneByOneIndex] = useState(0);
   const [oneByOneStarted, setOneByOneStarted] = useState(false);
   const [oneByOneFinished, setOneByOneFinished] = useState(false);
+  const [groupBatchIndex, setGroupBatchIndex] = useState(0);
+  const [groupBatchStarted, setGroupBatchStarted] = useState(false);
+  const [groupBatchFinished, setGroupBatchFinished] = useState(false);
   const awaitingMessagesReturn = useRef(false);
   const lastReturnHandledAt = useRef(0);
 
@@ -108,6 +111,9 @@ export function SmsFromPhonePanel({
     setOneByOneIndex(0);
     setOneByOneStarted(false);
     setOneByOneFinished(false);
+    setGroupBatchIndex(0);
+    setGroupBatchStarted(false);
+    setGroupBatchFinished(false);
     awaitingMessagesReturn.current = false;
   }, [phones, segment, sendMode]);
 
@@ -135,13 +141,35 @@ export function SmsFromPhonePanel({
     [canLaunchMessages, onFlash],
   );
 
-  const openGroupMessages = (url: string) => {
-    if (!url) {
-      onFlash("No phone numbers in this group", "warn");
-      return;
-    }
-    openSmsUrl(url);
-  };
+  const openGroupBatchAt = useCallback(
+    (index: number) => {
+      const batch = groupBatches[index];
+      if (!batch?.url) {
+        onFlash("No phone numbers in this batch", "warn");
+        awaitingMessagesReturn.current = false;
+        return;
+      }
+      setGroupBatchIndex(index);
+      setGroupBatchStarted(true);
+      openSmsUrl(batch.url);
+    },
+    [groupBatches, openSmsUrl, onFlash],
+  );
+
+  const advanceGroupBatch = useCallback(
+    (openMessages: boolean) => {
+      const next = groupBatchIndex + 1;
+      if (next >= groupBatches.length) {
+        awaitingMessagesReturn.current = false;
+        setGroupBatchFinished(true);
+        onFlash("All batches sent — you’re done!", "ok");
+        return;
+      }
+      if (openMessages) openGroupBatchAt(next);
+      else setGroupBatchIndex(next);
+    },
+    [groupBatchIndex, groupBatches.length, openGroupBatchAt, onFlash],
+  );
 
   const openOneByOneAt = useCallback(
     (index: number) => {
@@ -217,7 +245,36 @@ export function SmsFromPhonePanel({
     };
   }, [sendMode, advanceOneByOne, canLaunchMessages]);
 
+  useEffect(() => {
+    if (sendMode !== "group" || !canLaunchMessages || !groupNeedsBatches) return;
+
+    const onReturnToPage = () => {
+      if (document.visibilityState === "hidden") return;
+      if (!awaitingMessagesReturn.current) return;
+      const now = Date.now();
+      if (now - lastReturnHandledAt.current < 900) return;
+      lastReturnHandledAt.current = now;
+      awaitingMessagesReturn.current = false;
+      advanceGroupBatch(true);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onReturnToPage();
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onReturnToPage);
+    window.addEventListener("focus", onReturnToPage);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onReturnToPage);
+      window.removeEventListener("focus", onReturnToPage);
+    };
+  }, [sendMode, advanceGroupBatch, canLaunchMessages, groupNeedsBatches]);
+
   const atLastGuest = phones.length > 0 && oneByOneIndex >= phones.length - 1;
+  const atLastBatch =
+    groupBatches.length > 0 && groupBatchIndex >= groupBatches.length - 1;
 
   const previewLines = useMemo(() => {
     const max = 6;
@@ -288,8 +345,8 @@ export function SmsFromPhonePanel({
           />
           <span>
             <strong className="text-white font-semibold">Group chat</strong> — one MMS thread per
-            batch (about {GROUP_SMS_BATCH_SIZE} people max). Good for a short list; if Send still
-            fails, switch back to One by one.
+            batch (about {GROUP_SMS_BATCH_SIZE} people max). After each Send, come back here — the
+            next batch opens automatically. If Send still fails, switch to One by one.
           </span>
         </label>
       </fieldset>
@@ -359,7 +416,8 @@ export function SmsFromPhonePanel({
       {sendMode === "group" && groupNeedsBatches && (
         <p className="text-xs text-neon-gold leading-relaxed">
           Split into <strong className="text-white">{groupBatches.length} batches</strong> so each
-          group is small enough for Send to succeed. Text batch 1, come back, then batch 2, and so on.
+          group is small enough for Send to succeed. After Send, come back here — the next batch
+          opens automatically.
         </p>
       )}
 
@@ -368,11 +426,35 @@ export function SmsFromPhonePanel({
           {groupBatches.length === 0 ? (
             <p>No numbers in this audience.</p>
           ) : groupNeedsBatches ? (
-            <p>
-              Tap <strong className="text-white font-semibold">Open batch 1 of {groupBatches.length}</strong>{" "}
-              (then 2, 3, …). Wait for every name to load in To, then tap Send. If Send fails, try the
-              next batch or switch to One by one.
-            </p>
+            <>
+              <p>
+                Tap <strong className="text-white font-semibold">Open batch 1 of {groupBatches.length}</strong>{" "}
+                (or any batch below). Wait for every name to load in To, tap Send, then return to
+                Safari — the next batch opens automatically.
+              </p>
+              <p className="text-xs text-violet-400 leading-relaxed">
+                Auto-advance runs when you return to this tab. Use Next batch or another Open batch
+                button if the next thread doesn’t open.
+              </p>
+              {groupBatchStarted && (
+                <p className="text-neon-teal">
+                  <strong className="text-white">
+                    {groupBatchFinished
+                      ? `Finished — ${groupBatches.length} of ${groupBatches.length} batches`
+                      : `Batch ${groupBatchIndex + 1} of ${groupBatches.length}`}
+                  </strong>
+                  {!groupBatchFinished && groupBatches[groupBatchIndex] ? (
+                    <>
+                      {" "}
+                      —{" "}
+                      <span className="text-violet-300">
+                        {groupBatches[groupBatchIndex]!.phones.length} guests
+                      </span>
+                    </>
+                  ) : null}
+                </p>
+              )}
+            </>
           ) : (
             <p>
               Tap <strong className="text-white font-semibold">Open group text</strong>, wait for
@@ -423,44 +505,56 @@ export function SmsFromPhonePanel({
 
       <div className="flex flex-wrap gap-2">
         {sendMode === "group" ? (
-          groupBatches.length <= 1 ? (
-            <button
-              type="button"
-              className={canLaunchMessages ? "btn-green-solid disabled:opacity-50" : "btn-pink-outline"}
-              disabled={groupBatches.length === 0}
-              onClick={() => {
-                const url = groupBatches[0]?.url ?? "";
-                if (!url) return;
-                if (canLaunchMessages) openGroupMessages(url);
-                else void copy(url, "SMS link copied — paste into Safari on Kathy’s iPhone");
-              }}
-            >
-              {canLaunchMessages ? "Open group text" : "Copy group SMS link"}
-            </button>
-          ) : (
-            groupBatches.map((batch, i) => (
+          <>
+            {groupBatches.length <= 1 ? (
               <button
-                key={`batch-${i}-${batch.phones.length}`}
                 type="button"
-                className={
-                  canLaunchMessages ? "btn-green-solid disabled:opacity-50 text-sm" : "btn-pink-outline text-xs"
-                }
-                disabled={!batch.url}
+                className={canLaunchMessages ? "btn-green-solid disabled:opacity-50" : "btn-pink-outline"}
+                disabled={groupBatches.length === 0}
                 onClick={() => {
-                  if (canLaunchMessages) openGroupMessages(batch.url);
-                  else
-                    void copy(
-                      batch.url,
-                      `Batch ${i + 1}/${groupBatches.length} link copied — open on Kathy’s iPhone`,
-                    );
+                  const url = groupBatches[0]?.url ?? "";
+                  if (!url) return;
+                  if (canLaunchMessages) openGroupBatchAt(0);
+                  else void copy(url, "SMS link copied — paste into Safari on Kathy’s iPhone");
                 }}
               >
-                {canLaunchMessages
-                  ? `Open batch ${i + 1} of ${groupBatches.length} (${batch.phones.length} guests)`
-                  : `Copy batch ${i + 1}/${groupBatches.length} link`}
+                {canLaunchMessages ? "Open group text" : "Copy group SMS link"}
               </button>
-            ))
-          )
+            ) : (
+              groupBatches.map((batch, i) => (
+                <button
+                  key={`batch-${i}-${batch.phones.length}`}
+                  type="button"
+                  className={
+                    canLaunchMessages ? "btn-green-solid disabled:opacity-50 text-sm" : "btn-pink-outline text-xs"
+                  }
+                  disabled={!batch.url}
+                  onClick={() => {
+                    if (canLaunchMessages) openGroupBatchAt(i);
+                    else
+                      void copy(
+                        batch.url,
+                        `Batch ${i + 1}/${groupBatches.length} link copied — open on Kathy’s iPhone`,
+                      );
+                  }}
+                >
+                  {canLaunchMessages
+                    ? `Open batch ${i + 1} of ${groupBatches.length} (${batch.phones.length} guests)`
+                    : `Copy batch ${i + 1}/${groupBatches.length} link`}
+                </button>
+              ))
+            )}
+            {groupNeedsBatches && groupBatchStarted && canLaunchMessages && (
+              <button
+                type="button"
+                className="btn-pink-outline text-xs disabled:opacity-50"
+                disabled={groupBatches.length === 0 || atLastBatch}
+                onClick={() => advanceGroupBatch(true)}
+              >
+                Next batch
+              </button>
+            )}
+          </>
         ) : (
           <>
             {canLaunchMessages ? (

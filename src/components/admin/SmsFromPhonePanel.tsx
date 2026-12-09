@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  buildGroupSmsUrl,
+  buildGroupSmsBatches,
   buildSingleSmsUrl,
+  canOpenSmsInBrowser,
   defaultPartySmsBody,
   detectSmsClientPlatform,
   formatPhonesForClipboard,
-  IOS_GROUP_SMS_SOFT_LIMIT,
+  GROUP_SMS_BATCH_SIZE,
   normalizePhoneForSms,
   pickPhoneRecipients,
   pickSegmentRsvps,
@@ -34,9 +35,8 @@ export function SmsFromPhonePanel({
   const [body, setBody] = useState(() => defaultPartySmsBody(content));
   const [forceIosLink, setForceIosLink] = useState(false);
   const detected = useMemo(() => detectSmsClientPlatform(), []);
-  const [sendMode, setSendMode] = useState<SmsSendMode>(() =>
-    detectSmsClientPlatform() === "android" ? "one-by-one" : "group",
-  );
+  const canLaunchMessages = canOpenSmsInBrowser(detected);
+  const [sendMode, setSendMode] = useState<SmsSendMode>("one-by-one");
   const [oneByOneIndex, setOneByOneIndex] = useState(0);
   const [oneByOneStarted, setOneByOneStarted] = useState(false);
   const [oneByOneFinished, setOneByOneFinished] = useState(false);
@@ -88,10 +88,11 @@ export function SmsFromPhonePanel({
     [phoneLabels],
   );
 
-  const smsUrl = useMemo(
-    () => buildGroupSmsUrl({ phones, body, platform }),
+  const groupBatches = useMemo(
+    () => buildGroupSmsBatches({ phones, body, platform }),
     [phones, body, platform],
   );
+  const groupNeedsBatches = groupBatches.length > 1;
 
   const currentPhone = phones[oneByOneIndex] ?? null;
   const singleSmsUrl = useMemo(
@@ -118,17 +119,27 @@ export function SmsFromPhonePanel({
     }
   };
 
-  const openSmsUrl = useCallback((url: string) => {
-    awaitingMessagesReturn.current = true;
-    window.location.href = url;
-  }, []);
+  const openSmsUrl = useCallback(
+    (url: string) => {
+      if (!canLaunchMessages) {
+        onFlash(
+          "Copy an SMS link below and open it on Kathy’s iPhone, or open Admin on her phone.",
+          "warn",
+        );
+        return;
+      }
+      awaitingMessagesReturn.current = true;
+      window.location.href = url;
+    },
+    [canLaunchMessages, onFlash],
+  );
 
-  const openGroupMessages = () => {
-    if (!smsUrl) {
+  const openGroupMessages = (url: string) => {
+    if (!url) {
       onFlash("No phone numbers in this group", "warn");
       return;
     }
-    openSmsUrl(smsUrl);
+    openSmsUrl(url);
   };
 
   const openOneByOneAt = useCallback(
@@ -179,7 +190,7 @@ export function SmsFromPhonePanel({
   }, [oneByOneIndex, phones.length, onFlash]);
 
   useEffect(() => {
-    if (sendMode !== "one-by-one") return;
+    if (sendMode !== "one-by-one" || !canLaunchMessages) return;
 
     const onReturnToPage = () => {
       if (document.visibilityState === "hidden") return;
@@ -203,7 +214,7 @@ export function SmsFromPhonePanel({
       window.removeEventListener("pageshow", onReturnToPage);
       window.removeEventListener("focus", onReturnToPage);
     };
-  }, [sendMode, advanceOneByOne]);
+  }, [sendMode, advanceOneByOne, canLaunchMessages]);
 
   const atLastGuest = phones.length > 0 && oneByOneIndex >= phones.length - 1;
 
@@ -217,24 +228,27 @@ export function SmsFromPhonePanel({
       <div>
         <h2 className="text-lg font-bold tracking-wide">Text from this phone</h2>
         <p className="mt-1 text-sm text-violet-200 leading-relaxed">
-          Mass email goes through the site; texts don’t. This opens{" "}
-          <strong className="text-white font-semibold">Messages</strong> on the phone Kathy is
-          holding — guests pre-filled when the OS allows it. Nothing is sent until she taps Send.
-          Guest phones (Android vs iPhone) don’t change the link; only Kathy’s phone and browser
-          matter.
+          Mass email goes through the site; texts don’t. Admin can open{" "}
+          <strong className="text-white font-semibold">Messages</strong> with guests and your text
+          filled in — nothing sends until Kathy taps Send there.
         </p>
-        {detected === "unknown" && (
-          <p className="mt-2 text-xs text-neon-gold leading-relaxed">
-            On a computer? Use <strong className="text-white font-semibold">Copy SMS link</strong>{" "}
-            and open it in <strong className="text-white font-semibold">Safari on Kathy’s iPhone</strong>
-            , or open Admin on her phone directly.
+        <p className="mt-2 text-sm text-neon-gold leading-relaxed">
+          <strong className="text-white font-semibold">If Send fails or spins forever:</strong> that’s
+          usually a <strong className="text-white font-semibold">big group MMS</strong> (too many
+          people in one thread), a bad number mixed in, or a carrier limit — not a broken link.
+          Messages often opens fine and still can’t deliver. Use{" "}
+          <strong className="text-white font-semibold">One by one</strong> below (most reliable), or
+          group mode’s smaller batches.
+        </p>
+        {!canLaunchMessages && (
+          <p className="mt-2 text-xs text-violet-300 leading-relaxed">
+            You’re on a computer — copy an SMS link or open Admin on Kathy’s phone to launch
+            Messages.
           </p>
         )}
         {detected === "android" && (
-          <p className="mt-2 text-xs text-neon-gold leading-relaxed">
-            Android can’t reliably fill a big group thread from a web link — use{" "}
-            <strong className="text-white font-semibold">One by one</strong> (default here) or copy
-            numbers and paste into Messages.
+          <p className="mt-2 text-xs text-violet-400 leading-relaxed">
+            Android group links often only fill one recipient; one-by-one is the default here.
           </p>
         )}
       </div>
@@ -246,14 +260,13 @@ export function SmsFromPhonePanel({
             type="radio"
             name="sms-send-mode"
             className="mt-1"
-            checked={sendMode === "group"}
-            onChange={() => setSendMode("group")}
+            checked={sendMode === "one-by-one"}
+            onChange={() => setSendMode("one-by-one")}
           />
           <span>
-            <strong className="text-white font-semibold">Group chat</strong> — one thread with every
-            number filled in (works best on{" "}
-            <strong className="text-white font-semibold">iPhone Safari</strong>; Android often
-            opens only one person).
+            <strong className="text-white font-semibold">One by one (recommended)</strong> — private
+            text to each guest. Delivery usually works even when a big group thread won’t Send. After
+            each Send, return to this page and the next guest opens automatically.
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm text-violet-200 cursor-pointer">
@@ -261,13 +274,13 @@ export function SmsFromPhonePanel({
             type="radio"
             name="sms-send-mode"
             className="mt-1"
-            checked={sendMode === "one-by-one"}
-            onChange={() => setSendMode("one-by-one")}
+            checked={sendMode === "group"}
+            onChange={() => setSendMode("group")}
           />
           <span>
-            <strong className="text-white font-semibold">One by one</strong> — same message to each
-            guest, one chat at a time. After Send, coming back to Safari opens the next guest
-            automatically.
+            <strong className="text-white font-semibold">Group chat</strong> — one MMS thread per
+            batch (about {GROUP_SMS_BATCH_SIZE} people max). Good for a short list; if Send still
+            fails, switch back to One by one.
           </span>
         </label>
       </fieldset>
@@ -297,59 +310,57 @@ export function SmsFromPhonePanel({
           <option value="incomplete">Started RSVP but didn’t finish (with phone)</option>
         </select>
         <p className="mt-2 text-xs text-violet-400 leading-relaxed">
-          RSVPs only store phone numbers (not iPhone vs Android) — both receive the same SMS. To send
-          in waves, check batch A on the RSVP list, choose{" "}
-          <strong className="text-violet-200">Only RSVPs I checked</strong>, text, then repeat for
-          batch B.
+          Invalid or too-short numbers are dropped automatically. Duplicates are merged.
         </p>
       </label>
 
       <p className="text-sm text-neon-teal">
         <strong className="text-white">{phones.length}</strong> unique number
-        {phones.length === 1 ? "" : "s"} in this group
+        {phones.length === 1 ? "" : "s"} ready to text
         {recipients.length !== phones.length && recipients.length > 0
           ? ` (${recipients.length} RSVPs — duplicates merged)`
           : ""}
       </p>
       {missingPhoneCount > 0 && (
         <p className="text-xs text-violet-400 leading-relaxed">
-          {missingPhoneCount} RSVPs in this audience have no usable phone number (too short or blank)
-          — they’re not in the list above.
+          {missingPhoneCount} RSVPs in this audience have no usable phone number — they’re not included.
         </p>
       )}
-      {sendMode === "group" && platform === "android" && phones.length > 1 && (
+
+      {sendMode === "group" && groupNeedsBatches && (
         <p className="text-xs text-neon-gold leading-relaxed">
-          Group links on Android usually won’t pre-fill every guest. Switch to One by one, or check
-          “Use iPhone/Mac link” and open the copied link on Kathy’s iPhone.
+          Split into <strong className="text-white">{groupBatches.length} batches</strong> so each
+          group is small enough for Send to succeed. Text batch 1, come back, then batch 2, and so on.
         </p>
       )}
-      {sendMode === "group" &&
-        platform === "ios" &&
-        phones.length > IOS_GROUP_SMS_SOFT_LIMIT && (
-          <p className="text-xs text-neon-gold leading-relaxed">
-            {phones.length} numbers may be too many for one Messages link. Try One by one, or send in
-            a few smaller batches from checked RSVPs.
-          </p>
-        )}
 
       {sendMode === "group" ? (
-        <p className="text-sm text-violet-200 leading-relaxed">
-          Tap <strong className="text-white font-semibold">Text guests from this phone</strong> to open
-          Messages with this group filled in. Give it about{" "}
-          <strong className="text-white font-semibold">10 seconds</strong> for every contact to load,
-          adjust the message if you want, then tap Send.
-        </p>
+        <div className="text-sm text-violet-200 leading-relaxed space-y-2">
+          {groupBatches.length === 0 ? (
+            <p>No numbers in this audience.</p>
+          ) : groupNeedsBatches ? (
+            <p>
+              Tap <strong className="text-white font-semibold">Open batch 1 of {groupBatches.length}</strong>{" "}
+              (then 2, 3, …). Wait for every name to load in To, then tap Send. If Send fails, try the
+              next batch or switch to One by one.
+            </p>
+          ) : (
+            <p>
+              Tap <strong className="text-white font-semibold">Open group text</strong>, wait for
+              contacts to load, then Send. If it fails, use One by one instead.
+            </p>
+          )}
+        </div>
       ) : (
         <div className="text-sm text-violet-200 leading-relaxed space-y-2">
           <p>
-            Customize the message above, then tap{" "}
-            <strong className="text-white font-semibold">Send mass text</strong>. Messages opens for
-            guest 1 with that text pre-filled. Tap Send there, then switch back to Safari — the next
-            guest’s compose opens on its own with the same message.
+            Edit the message above, then tap{" "}
+            <strong className="text-white font-semibold">Start one-by-one texts</strong>. Messages
+            opens for guest 1 — tap Send there, then return to this page for guest 2 (same message).
           </p>
           <p className="text-xs text-violet-400 leading-relaxed">
-            iOS can’t tell when you hit Send; auto-advance runs when you return to this page in the
-            browser. Use Next or Skip if the next chat doesn’t open.
+            Auto-advance runs when you return to this tab. Use Next or Skip if the next chat doesn’t
+            open.
           </p>
           {oneByOneStarted && phones.length > 0 && (
             <p className="text-neon-teal">
@@ -377,20 +388,34 @@ export function SmsFromPhonePanel({
             checked={forceIosLink}
             onChange={(e) => setForceIosLink(e.target.checked)}
           />
-          Use iPhone/Mac link (copy and open on Kathy’s iPhone — not for sending from this Android)
+          Build iPhone-style links (copy and open on Kathy’s iPhone — not for sending from this Android)
         </label>
       )}
 
       <div className="flex flex-wrap gap-2">
         {sendMode === "group" ? (
-          <button
-            type="button"
-            className="btn-green-solid disabled:opacity-50"
-            disabled={!smsUrl}
-            onClick={openGroupMessages}
-          >
-            Text guests from this phone
-          </button>
+          groupBatches.length <= 1 ? (
+            <button
+              type="button"
+              className="btn-green-solid disabled:opacity-50"
+              disabled={groupBatches.length === 0}
+              onClick={() => openGroupMessages(groupBatches[0]?.url ?? "")}
+            >
+              Open group text
+            </button>
+          ) : (
+            groupBatches.map((batch, i) => (
+              <button
+                key={`batch-${i}-${batch.phones.length}`}
+                type="button"
+                className="btn-green-solid disabled:opacity-50 text-sm"
+                disabled={!batch.url}
+                onClick={() => openGroupMessages(batch.url)}
+              >
+                Open batch {i + 1} of {groupBatches.length} ({batch.phones.length} guests)
+              </button>
+            ))
+          )
         ) : (
           <>
             <button
@@ -399,7 +424,7 @@ export function SmsFromPhonePanel({
               disabled={!singleSmsUrl || phones.length === 0}
               onClick={() => openOneByOneAt(oneByOneIndex)}
             >
-              {oneByOneStarted ? "Open Messages for this guest" : "Send mass text"}
+              {oneByOneStarted ? "Open Messages for this guest" : "Start one-by-one texts"}
             </button>
             {oneByOneStarted && (
               <>
@@ -431,21 +456,41 @@ export function SmsFromPhonePanel({
         >
           Copy numbers
         </button>
-        {sendMode === "group" && (
+        {sendMode === "group" && groupBatches[0]?.url && (
           <button
             type="button"
             className="btn-pink-outline text-xs disabled:opacity-50"
-            disabled={!smsUrl}
-            onClick={() => void copy(smsUrl!, "SMS link copied — paste into Safari on Kathy’s phone")}
+            onClick={() =>
+              void copy(
+                groupBatches[0]!.url,
+                groupNeedsBatches
+                  ? "Batch 1 link copied — open on Kathy’s phone"
+                  : "SMS link copied — open on Kathy’s phone",
+              )
+            }
           >
-            Copy SMS link
+            {groupNeedsBatches ? "Copy batch 1 link" : "Copy SMS link"}
+          </button>
+        )}
+        {sendMode === "one-by-one" && singleSmsUrl && (
+          <button
+            type="button"
+            className="btn-pink-outline text-xs disabled:opacity-50"
+            onClick={() => void copy(singleSmsUrl, "Current guest SMS link copied")}
+          >
+            Copy current link
           </button>
         )}
       </div>
 
-      {sendMode === "group" && phones.length > 0 && phones.length <= 8 && (
-        <p className="text-[10px] text-violet-400 break-all">Preview link: {smsUrl}</p>
-      )}
+      {sendMode === "group" &&
+        groupBatches.length === 1 &&
+        phones.length > 0 &&
+        phones.length <= 8 && (
+          <p className="text-[10px] text-violet-400 break-all">
+            Preview link: {groupBatches[0]?.url}
+          </p>
+        )}
       {sendMode === "one-by-one" && singleSmsUrl && phones.length <= 8 && (
         <p className="text-[10px] text-violet-400 break-all">Preview link: {singleSmsUrl}</p>
       )}

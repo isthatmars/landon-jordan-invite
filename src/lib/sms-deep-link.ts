@@ -4,6 +4,12 @@ import type { MessageLog, RsvpRecord, SiteContent } from "@/lib/types";
 /** iOS/Messages may refuse or stall when too many addresses are in one `sms://` link. */
 export const IOS_GROUP_SMS_SOFT_LIMIT = 25;
 
+/** Auto-split group threads around this size — keeps `sms://` URLs under iOS limits. */
+export const GROUP_SMS_BATCH_SIZE = 10;
+
+/** Safari / Messages may ignore links longer than ~2k characters. */
+export const SMS_DEEP_LINK_MAX_LENGTH = 2000;
+
 export type SmsAudienceSegment = "selected" | "attending" | "all" | "incomplete";
 
 /** Group MMS thread vs private one-recipient composer per send. */
@@ -161,12 +167,75 @@ export function buildSingleSmsUrl(opts: {
     return `sms:${address}`;
   }
 
-  if (encodedBody) return `sms:${address}&body=${encodedBody}`;
-  return `sms:${address}`;
+  const encodedAddress = encodeURIComponent(address);
+  if (encodedBody) return `sms:${encodedAddress}?body=${encodedBody}`;
+  return `sms:${encodedAddress}`;
 }
 
 export function formatPhonesForClipboard(phones: string[]): string {
   return phones.join("\n");
+}
+
+/** Comma-separated E.164 list — paste into Messages “To” on Mac or iPhone. */
+export function formatPhonesCommaSeparated(phones: string[]): string {
+  return phones.join(",");
+}
+
+export type GroupSmsBatch = { phones: string[]; url: string };
+
+/**
+ * Split recipients into one or more group `sms:` links that stay under length limits.
+ * Shrinks batch size until each URL fits, then advances by that batch.
+ */
+export function buildGroupSmsBatches(opts: {
+  phones: string[];
+  body?: string;
+  platform?: SmsClientPlatform;
+  maxBatchSize?: number;
+  maxUrlLength?: number;
+}): GroupSmsBatch[] {
+  const all = dedupeNormalizedPhones(opts.phones);
+  if (all.length === 0) return [];
+
+  const maxBatch = Math.max(1, opts.maxBatchSize ?? GROUP_SMS_BATCH_SIZE);
+  const maxLen = opts.maxUrlLength ?? SMS_DEEP_LINK_MAX_LENGTH;
+  const batches: GroupSmsBatch[] = [];
+  let index = 0;
+
+  while (index < all.length) {
+    let size = Math.min(maxBatch, all.length - index);
+    while (size >= 1) {
+      const chunk = all.slice(index, index + size);
+      const url = buildGroupSmsUrl({
+        phones: chunk,
+        body: opts.body,
+        platform: opts.platform,
+      });
+      if (url && url.length <= maxLen) {
+        batches.push({ phones: chunk, url });
+        index += size;
+        break;
+      }
+      size -= 1;
+    }
+    if (size < 1) {
+      const lone = all[index]!;
+      const url = buildSingleSmsUrl({
+        phone: lone,
+        body: opts.body,
+        platform: opts.platform,
+      });
+      if (!url) break;
+      batches.push({ phones: [lone], url });
+      index += 1;
+    }
+  }
+
+  return batches;
+}
+
+export function canOpenSmsInBrowser(platform: SmsClientPlatform): boolean {
+  return platform === "ios" || platform === "android";
 }
 
 export function defaultPartySmsBody(content: SiteContent | null): string {

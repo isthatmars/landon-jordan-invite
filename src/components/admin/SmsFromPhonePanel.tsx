@@ -296,6 +296,12 @@ export function SmsFromPhonePanel({
           <option value="all">Everyone with a phone on file</option>
           <option value="incomplete">Started RSVP but didn’t finish (with phone)</option>
         </select>
+        <p className="mt-2 text-xs text-violet-400 leading-relaxed">
+          RSVPs only store phone numbers (not iPhone vs Android) — both receive the same SMS. To send
+          in waves, check batch A on the RSVP list, choose{" "}
+          <strong className="text-violet-200">Only RSVPs I checked</strong>, text, then repeat for
+          batch B.
+        </p>
       </label>
 
       <p className="text-sm text-neon-teal">

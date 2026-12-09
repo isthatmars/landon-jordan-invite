@@ -469,7 +469,6 @@ export async function listExpiredDraftPhotos(
       const legacy = await rest<Record<string, unknown>[]>(
         `booth_photos?draft_expires_at=is.null&status=in.(private,failed)&submitted_to_gallery_at=is.null&created_at=lte.${encodeURIComponent(legacyCutoff)}&select=*`,
       );
-      void cutoff;
       for (const row of legacy || []) {
         const p = photoFromRow(row);
         if (isDraftExpired(p, nowMs)) merged.set(p.id, p);

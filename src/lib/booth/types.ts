@@ -47,6 +47,8 @@ export interface BoothPhotoRecord {
   moderatedAt: string | null;
   moderatedBy: string | null;
   generationId: string | null;
+  /** When private drafts may be purged; null uses createdAt + BOOTH_DRAFT_RETENTION_MS. */
+  draftExpiresAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,7 +91,12 @@ export interface RateLimitStatus {
 export const BOOTH_AI_LIMIT = 5;
 export const BOOTH_AI_WINDOW_MS = 60 * 60 * 1000;
 export const BOOTH_ANON_IP_LIMIT = 8;
+/** Pre-generation AI source uploads in booth-temp (privacy window). */
 export const BOOTH_TEMP_TTL_MS = 30 * 60 * 1000;
+/** After a successful AI run, keep the original source for retries/regenerate (~1 day). */
+export const BOOTH_AI_SOURCE_TTL_MS = 24 * 60 * 60 * 1000;
+/** Unpublished AI/throwback drafts + storage outputs retained for guests (~1 day). */
+export const BOOTH_DRAFT_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const BOOTH_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const BOOTH_OTP_TTL_MS = 15 * 60 * 1000;
 export const BOOTH_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;

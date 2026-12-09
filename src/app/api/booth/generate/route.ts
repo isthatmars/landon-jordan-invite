@@ -6,12 +6,13 @@ import {
   storageKeyForEmail,
 } from "@/lib/booth/anon";
 import { generateEightiesPhoto } from "@/lib/booth/ai";
-import { cleanupExpiredTempUploads } from "@/lib/booth/cleanup";
+import { boothDraftExpiresAt } from "@/lib/booth/draft";
+import { runBoothStorageCleanup } from "@/lib/booth/cleanup";
 import {
   getRateLimitStatus,
   getTemp,
-  markTempDeleted,
   recordRateEvent,
+  saveTemp,
   upsertGeneration,
   upsertPhoto,
 } from "@/lib/booth/db";
@@ -21,14 +22,14 @@ import {
   guestSafeBoothError,
 } from "@/lib/booth/guestMessages";
 import { clientIp, readBoothSessionFromRequest } from "@/lib/booth/session";
-import { deleteObject, getObject, makeStoredRef, parseStoredRef, putObject } from "@/lib/booth/storage";
-import { EIGHTYS_STYLE_PROMPT } from "@/lib/booth/types";
+import { getObject, makeStoredRef, parseStoredRef, putObject } from "@/lib/booth/storage";
+import { BOOTH_AI_SOURCE_TTL_MS, EIGHTYS_STYLE_PROMPT } from "@/lib/booth/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
 export async function POST(request: Request) {
-  void cleanupExpiredTempUploads().catch(() => undefined);
+  void runBoothStorageCleanup().catch(() => undefined);
 
   try {
     const auth = await readBoothSessionFromRequest(request);
@@ -92,6 +93,7 @@ export async function POST(request: Request) {
     const generationId = uid("bgen");
     const photoId = uid("bphoto");
     const now = new Date().toISOString();
+    const draftExpiresAt = boothDraftExpiresAt(now);
     // Log master prompt head only — full prompt (+ variation) is built in booth/ai.ts.
     const promptSnippet = EIGHTYS_STYLE_PROMPT.slice(0, 280);
 
@@ -115,6 +117,7 @@ export async function POST(request: Request) {
       moderatedAt: null,
       moderatedBy: null,
       generationId,
+      draftExpiresAt,
       createdAt: now,
       updatedAt: now,
     });
@@ -201,6 +204,7 @@ export async function POST(request: Request) {
       moderatedAt: null,
       moderatedBy: null,
       generationId,
+      draftExpiresAt,
       createdAt: now,
       updatedAt: finished,
     });
@@ -220,16 +224,19 @@ export async function POST(request: Request) {
       createdAt: now,
     });
 
-    // Delete temp original ASAP (≤30 min policy; do it now after success).
+    // Keep source upload through draft retention so guests can retry generation same day.
     try {
-      await deleteObject(ref.bucket, ref.path);
-      await markTempDeleted(temp.id);
+      const extendedExpiry = new Date(Date.now() + BOOTH_AI_SOURCE_TTL_MS).toISOString();
+      await saveTemp({
+        ...temp,
+        expiresAt: extendedExpiry,
+      });
     } catch {
-      /* cleanup job will retry */
+      /* cleanup job will purge later */
     }
 
     const nextRate = await getRateLimitStatus(guestEmail, ip);
-    const rawUrl = `/api/booth/file?bucket=booth-outputs&path=${encodeURIComponent(rawPath)}`;
+    const rawUrl = `/api/booth/file?bucket=booth-outputs&path=${encodeURIComponent(rawPath)}&photoId=${encodeURIComponent(photoId)}`;
     const res = NextResponse.json({
       ok: true,
       photoId,
@@ -238,6 +245,7 @@ export async function POST(request: Request) {
       mock: ai.mock,
       rate: nextRate,
       rawUrl,
+      draftExpiresAt,
       anonymous: !auth,
       /** @deprecated Prefer rawUrl — downloads are unframed raw AI photos. */
       brandedUrl: rawUrl,

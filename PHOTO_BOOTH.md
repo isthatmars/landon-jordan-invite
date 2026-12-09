@@ -108,7 +108,9 @@ OTP rows prefer Supabase `booth_otp_challenges`; on remote failure the server fa
 - Tables: `booth_photos`, `booth_sessions`, `booth_otp_challenges`, `booth_generations`, `booth_temp_uploads`, `booth_rate_events` (RLS on; service role bypasses)
 - Private buckets: `booth-temp`, `booth-outputs`, `booth-throwbacks`
 - Local `.data/booth*` fallback **only on local/dev** (never on Vercel preview/prod gallery save)
-- AI source uploads deleted ≤30 min; outputs / throwbacks retained
+- AI source uploads: **24h** while guests may retry (`BOOTH_AI_SOURCE_TTL_MS`); throwback temp uploads ≤30 min
+- Unpublished drafts (`booth_photos.draft_expires_at`, default **24h**): private AI/throwback outputs + DB rows purged by `runBoothStorageCleanup()` (triggered on session/generate/cleanup cron); gallery **pending/approved** rows are never TTL-purged
+- Anonymous guests get the same draft list via `lj_booth_anon` + `GET /api/booth/session`; browser `sessionStorage` restores the Ready step after refresh
 - Downloads + gallery/admin storage serve the **raw** AI/throwback image (no Polaroid frame, no logo). On-screen CSS Polaroid is display-only. `composeBrandedPolaroid` remains available but is not used for guest downloads.
 - Wiring check: `GET /api/booth/health` (public booleans only; full diagnostics with admin / `BOOTH_HEALTH_SECRET`)
 

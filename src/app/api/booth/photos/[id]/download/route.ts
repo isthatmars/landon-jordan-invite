@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { anonOwnsEmail } from "@/lib/booth/anon";
 import { requireAdminFromRequest } from "@/lib/auth";
+import { isDraftExpired } from "@/lib/booth/draft";
 import { getPhoto } from "@/lib/booth/db";
 import { readBoothSessionFromRequest } from "@/lib/booth/session";
 import { getObject, parseStoredRef } from "@/lib/booth/storage";
@@ -20,6 +21,12 @@ export async function GET(
   const isPublicApproved = photo.status === "approved";
   if (!isAdmin && !isOwner && !isAnonOwner && !isPublicApproved) {
     return NextResponse.json({ error: "Not authorized" }, { status: 403 });
+  }
+  if (!isAdmin && !isPublicApproved && isDraftExpired(photo)) {
+    return NextResponse.json(
+      { error: "This draft expired. Create a new photo in the booth." },
+      { status: 410 },
+    );
   }
 
   const ref = parseStoredRef(photo.rawPath) || parseStoredRef(photo.brandedPath);

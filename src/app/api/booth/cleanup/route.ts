@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminFromRequest } from "@/lib/auth";
-import { cleanupExpiredTempUploads } from "@/lib/booth/cleanup";
+import { runBoothStorageCleanup } from "@/lib/booth/cleanup";
 
 /** Cron / admin: purge expired AI source uploads. */
 export async function POST(request: Request) {
@@ -10,6 +10,6 @@ export async function POST(request: Request) {
   if (!admin && (!secret || header !== secret)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const result = await cleanupExpiredTempUploads();
+  const result = await runBoothStorageCleanup();
   return NextResponse.json({ ok: true, ...result });
 }

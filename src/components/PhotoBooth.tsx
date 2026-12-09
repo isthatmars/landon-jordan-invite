@@ -15,6 +15,11 @@ import {
   guestVisibleBoothError,
 } from "@/lib/booth/guestMessages";
 import { readBoothJson } from "@/lib/booth/http";
+import {
+  clearBoothFlowSnapshot,
+  readBoothFlowSnapshot,
+  writeBoothFlowSnapshot,
+} from "@/lib/booth/draftClient";
 import { emitBoothRsvpHandoff } from "@/lib/booth/rsvpBridge";
 import { scrollToSection } from "@/lib/scrollToSection";
 
@@ -57,7 +62,7 @@ type Rate = {
 const STEPS_AI = ["Choose", "Upload", "Confirm", "Generate", "Preview", "Complete"] as const;
 
 const CONSENT =
-  "I understand my photo may be reviewed before appearing in the party gallery/slideshow. Original uploads used for AI styling are deleted within 30 minutes. I confirm I have the right to upload this photo.";
+  "I understand my photo may be reviewed before appearing in the party gallery/slideshow. Unpublished booth drafts (including AI originals and results) are kept up to 24 hours, then deleted automatically. I confirm I have the right to upload this photo.";
 
 /** Soft ceiling while waiting on OpenAI (~15–45s). Never hits finalize % until the request returns. */
 const PROGRESS_START = 10;
@@ -105,6 +110,7 @@ export function PhotoBooth() {
   const [polaroidPhase, setPolaroidPhase] = useState<"idle" | "eject" | "develop" | "ready">("idle");
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [resultId, setResultId] = useState<string | null>(null);
+  const [draftExpiresAt, setDraftExpiresAt] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<PhotoItem | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [rsvpPrompt, setRsvpPrompt] = useState(false);
@@ -117,6 +123,7 @@ export function PhotoBooth() {
   const progressValueRef = useRef(12);
   const rsvpPromptedFor = useRef<string | null>(null);
 
+<<<<<<< HEAD
   const clearProgressTicker = useCallback(() => {
     if (progressTimerRef.current != null) {
       window.clearInterval(progressTimerRef.current);
@@ -152,13 +159,74 @@ export function PhotoBooth() {
   }, [clearProgressTicker, setProgressBoth]);
 
   useEffect(() => () => clearProgressTicker(), [clearProgressTicker]);
+=======
+  const applyDraft = useCallback(
+    (
+      latest?: {
+        photoId: string;
+        rawUrl: string;
+        draftExpiresAt: string;
+        kind: "ai" | "throwback";
+      } | null,
+    ) => {
+      const snap = readBoothFlowSnapshot();
+      const pick =
+        latest ||
+        (snap?.resultId && snap.resultUrl
+          ? {
+              photoId: snap.resultId,
+              rawUrl: snap.resultUrl,
+              draftExpiresAt: snap.draftExpiresAt,
+              kind: "ai" as const,
+            }
+          : null);
+      if (!pick?.photoId || !pick.rawUrl) return;
+      if (new Date(pick.draftExpiresAt).getTime() < Date.now()) {
+        clearBoothFlowSnapshot();
+        return;
+      }
+      setResultId(pick.photoId);
+      setResultUrl(pick.rawUrl);
+      setDraftExpiresAt(pick.draftExpiresAt);
+      if (snap?.step === "ready" || snap?.step === "submitted") {
+        setStep(snap.step as Step);
+        if (snap.step === "ready" || snap.step === "submitted") {
+          setPolaroidPhase("ready");
+        }
+      }
+    },
+    [],
+  );
+
+  const persistDraftFlow = useCallback(
+    (flowStep: Step, opts?: { draftExpiresAt?: string | null }) => {
+      const exp = opts?.draftExpiresAt || draftExpiresAt;
+      if (!resultId || !resultUrl || !exp) return;
+      writeBoothFlowSnapshot({
+        step: flowStep,
+        resultId,
+        resultUrl,
+        uploadId,
+        draftExpiresAt: exp,
+      });
+    },
+    [draftExpiresAt, resultId, resultUrl, uploadId],
+  );
+>>>>>>> 0ec55dc (fix(booth): retain AI draft photos for 24 hours)
 
   const refreshSession = useCallback(async () => {
     const res = await fetch("/api/booth/session");
     const data = await readBoothJson<{
       authenticated?: boolean;
+      anonymous?: boolean;
       guest?: Guest | null;
       photos?: PhotoItem[];
+      latestDraft?: {
+        photoId: string;
+        rawUrl: string;
+        draftExpiresAt: string;
+        kind: "ai" | "throwback";
+      } | null;
       rate?: Rate | null;
       ai?: { configured?: boolean };
       error?: string;
@@ -172,12 +240,13 @@ export function PhotoBooth() {
       setFirstName(data.guest.firstName || "");
     } else {
       setGuest(null);
-      setPhotos([]);
-      setRate(null);
+      setPhotos(data.photos || []);
+      setRate(data.rate ?? null);
     }
+    applyDraft(data.latestDraft || null);
     setLoading(false);
     return data;
-  }, []);
+  }, [applyDraft]);
 
   const offerRsvpHandoff = useCallback(
     (current: Guest | null, opts?: { forcePopup?: boolean }) => {
@@ -462,9 +531,13 @@ export function PhotoBooth() {
     setStep("generate");
     setPolaroidPhase("idle");
     setFlash(false);
+<<<<<<< HEAD
     setResultUrl(null);
     setResultId(null);
     startProgressTicker();
+=======
+    setProgress(18);
+>>>>>>> 0ec55dc (fix(booth): retain AI draft photos for 24 hours)
 
     // Flash → eject blank polaroid while request runs
     requestAnimationFrame(() => {
@@ -488,6 +561,7 @@ export function PhotoBooth() {
         photoId?: string;
         rawUrl?: string;
         brandedUrl?: string;
+        draftExpiresAt?: string;
       }>(res);
       if (!res.ok) {
         clearProgressTicker();
@@ -505,16 +579,34 @@ export function PhotoBooth() {
         return;
       }
 
+<<<<<<< HEAD
       await completeProgress();
       setResultId(data.photoId || null);
+=======
+      setProgress(100);
+      const nextId = data.photoId || null;
+      const nextUrl = data.rawUrl || data.brandedUrl || null;
+      const nextExpires = data.draftExpiresAt || null;
+>>>>>>> 0ec55dc (fix(booth): retain AI draft photos for 24 hours)
       // Hold blank eject, then develop once AI image is ready (never reveal early)
       setPolaroidPhase("eject");
       await new Promise((r) => setTimeout(r, 700));
-      setResultUrl(data.rawUrl || data.brandedUrl || null);
+      setResultId(nextId);
+      setResultUrl(nextUrl);
+      if (nextExpires) setDraftExpiresAt(nextExpires);
       setPolaroidPhase("develop");
       await new Promise((r) => setTimeout(r, 5200));
       setPolaroidPhase("ready");
       await refreshSession();
+      if (nextId && nextUrl && nextExpires) {
+        writeBoothFlowSnapshot({
+          step: "ready",
+          resultId: nextId,
+          resultUrl: nextUrl,
+          uploadId,
+          draftExpiresAt: nextExpires,
+        });
+      }
       setStep("ready");
     } catch (err) {
       clearProgressTicker();
@@ -560,8 +652,10 @@ export function PhotoBooth() {
           guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.saveFailed),
         );
       }
+      clearBoothFlowSnapshot();
       const session = await refreshSession();
       setStep("submitted");
+      persistDraftFlow("submitted");
       offerRsvpHandoff((session.guest as Guest | null) || guest, { forcePopup: true });
     } catch (err) {
       setError(
@@ -575,12 +669,17 @@ export function PhotoBooth() {
     }
   };
 
+  const resumeReadyDraft = () => {
+    if (!resultId || !resultUrl) return;
+    setPolaroidPhase("ready");
+    setStep("ready");
+    persistDraftFlow("ready");
+  };
+
   const resetCreate = () => {
     setUploadId(null);
     clearLocalPreview();
     setPreviewUrl(null);
-    setResultUrl(null);
-    setResultId(null);
     setConsent(false);
     setPolaroidPhase("idle");
     clearProgressTicker();
@@ -764,6 +863,20 @@ export function PhotoBooth() {
                   </button>
                   <p className="booth-entry-choice-hint">Skip the AI — send an already-80s shot to the gallery.</p>
                 </div>
+                {resultId && resultUrl ? (
+                  <div className="booth-entry-resume">
+                    <button
+                      type="button"
+                      className="booth-btn booth-btn-outline booth-entry-choice"
+                      onClick={resumeReadyDraft}
+                    >
+                      View your saved photo (24h)
+                    </button>
+                    <p className="booth-entry-choice-hint">
+                      Your last booth draft is still here — download or add to the gallery.
+                    </p>
+                  </div>
+                ) : null}
                 <div className="booth-entry-links">
                   <button
                     type="button"
@@ -1008,6 +1121,15 @@ export function PhotoBooth() {
                   >
                     Choose a different photo
                   </button>
+                  {resultId && resultUrl ? (
+                    <button
+                      type="button"
+                      className="booth-btn booth-btn-outline"
+                      onClick={resumeReadyDraft}
+                    >
+                      Back to your ready photo
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>

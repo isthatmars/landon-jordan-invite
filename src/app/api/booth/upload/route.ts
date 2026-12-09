@@ -11,6 +11,7 @@ import { sanitizeImage } from "@/lib/booth/image";
 import { clientIp, readBoothSessionFromRequest } from "@/lib/booth/session";
 import { makeStoredRef, putObject } from "@/lib/booth/storage";
 import {
+  BOOTH_AI_SOURCE_TTL_MS,
   BOOTH_ALLOWED_MIME,
   BOOTH_MAX_UPLOAD_BYTES,
   BOOTH_TEMP_TTL_MS,
@@ -69,7 +70,10 @@ export async function POST(request: Request) {
       return boothError("Could not store that photo. Please try again.", 500);
     }
     const stored = makeStoredRef("booth-temp", objectPath);
-    const expiresAt = new Date(Date.now() + BOOTH_TEMP_TTL_MS).toISOString();
+    const purposeKey = purpose === "throwback" ? "throwback" : "ai_source";
+    const ttlMs =
+      purposeKey === "ai_source" ? BOOTH_AI_SOURCE_TTL_MS : BOOTH_TEMP_TTL_MS;
+    const expiresAt = new Date(Date.now() + ttlMs).toISOString();
 
     try {
       await saveTemp({

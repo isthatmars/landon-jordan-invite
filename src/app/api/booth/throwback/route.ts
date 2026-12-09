@@ -5,6 +5,7 @@ import {
   resolveAnonIdentity,
   storageKeyForEmail,
 } from "@/lib/booth/anon";
+import { boothDraftExpiresAt } from "@/lib/booth/draft";
 import { getTemp, markTempDeleted, upsertPhoto } from "@/lib/booth/db";
 import { sanitizeImage } from "@/lib/booth/polaroid";
 import { readBoothSessionFromRequest } from "@/lib/booth/session";
@@ -47,6 +48,7 @@ export async function POST(request: Request) {
   await putObject("booth-throwbacks", rawPath, cleaned.buffer, "image/jpeg");
 
   const now = new Date().toISOString();
+  const draftExpiresAt = boothDraftExpiresAt(now);
   await upsertPhoto({
     id: photoId,
     kind: "throwback",
@@ -66,6 +68,7 @@ export async function POST(request: Request) {
     moderatedAt: null,
     moderatedBy: null,
     generationId: null,
+    draftExpiresAt,
     createdAt: now,
     updatedAt: now,
   });
@@ -77,12 +80,13 @@ export async function POST(request: Request) {
     /* ok */
   }
 
-  const rawUrl = `/api/booth/file?bucket=booth-throwbacks&path=${encodeURIComponent(rawPath)}`;
+  const rawUrl = `/api/booth/file?bucket=booth-throwbacks&path=${encodeURIComponent(rawPath)}&photoId=${encodeURIComponent(photoId)}`;
   const res = NextResponse.json({
     ok: true,
     photoId,
     status: "private",
     rawUrl,
+    draftExpiresAt,
     anonymous: !auth,
     /** @deprecated Prefer rawUrl — downloads are unframed photos. */
     brandedUrl: rawUrl,

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { anonOwnsEmail, isAnonBoothEmail } from "@/lib/booth/anon";
+import { isDraftExpired } from "@/lib/booth/draft";
 import { claimPhotoToGuest, getPhoto, upsertPhoto } from "@/lib/booth/db";
 import { readBoothSessionFromRequest } from "@/lib/booth/session";
 import {
@@ -61,6 +62,12 @@ export async function POST(
     });
   }
 
+  if (isDraftExpired(photo)) {
+    return NextResponse.json(
+      { error: "This draft expired. Create a new photo in the booth." },
+      { status: 410 },
+    );
+  }
   if (photo.status === "failed" || (!photo.rawPath && !photo.brandedPath)) {
     return NextResponse.json({ error: "This photo isn’t ready to submit." }, { status: 400 });
   }
@@ -80,6 +87,7 @@ export async function POST(
     ...photo,
     status: "pending",
     submittedToGalleryAt: now,
+    draftExpiresAt: null,
     updatedAt: now,
   });
 

@@ -100,6 +100,7 @@ function photoFromRow(row: Record<string, unknown>): BoothPhotoRecord {
     moderatedAt: (row.moderated_at as string) || null,
     moderatedBy: (row.moderated_by as string) || null,
     generationId: (row.generation_id as string) || null,
+    draftExpiresAt: (row.draft_expires_at as string) || null,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -125,6 +126,7 @@ function photoToRow(p: BoothPhotoRecord) {
     moderated_at: p.moderatedAt,
     moderated_by: p.moderatedBy,
     generation_id: p.generationId,
+    draft_expires_at: p.draftExpiresAt,
     created_at: p.createdAt,
     updated_at: p.updatedAt,
   };
@@ -388,6 +390,17 @@ export async function upsertPhoto(photo: BoothPhotoRecord) {
   });
 }
 
+export async function deletePhoto(id: string) {
+  if (boothDbEnabled()) {
+    await rest(`booth_photos?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+    return;
+  }
+  await writeLocal((s) => {
+    s.photos = s.photos.filter((x) => x.id !== id);
+    s.generations = s.generations.filter((g) => g.photoId !== id);
+  });
+}
+
 export async function getPhoto(id: string): Promise<BoothPhotoRecord | null> {
   if (boothDbEnabled()) {
     try {
@@ -429,6 +442,48 @@ export async function listPhotosForEmail(email: string): Promise<BoothPhotoRecor
   }
   const s = await readLocal();
   return s.photos.filter((p) => p.guestEmail === normalized);
+}
+
+export async function listExpiredDraftPhotos(
+  nowIso = new Date().toISOString(),
+): Promise<BoothPhotoRecord[]> {
+  const nowMs = new Date(nowIso).getTime();
+  const { isDraftExpired } = await import("./draft");
+  const merged = new Map<string, BoothPhotoRecord>();
+
+  if (boothDbEnabled()) {
+    try {
+      const rows = await rest<Record<string, unknown>[]>(
+        `booth_photos?draft_expires_at=not.is.null&draft_expires_at=lte.${encodeURIComponent(nowIso)}&status=in.(private,failed)&submitted_to_gallery_at=is.null&select=*`,
+      );
+      for (const row of rows || []) {
+        const p = photoFromRow(row);
+        if (isDraftExpired(p, nowMs)) merged.set(p.id, p);
+      }
+    } catch (err) {
+      console.warn("[booth:draft:list-explicit]", err);
+    }
+    try {
+      const { BOOTH_DRAFT_RETENTION_MS } = await import("./types");
+      const legacyCutoff = new Date(Date.now() - BOOTH_DRAFT_RETENTION_MS).toISOString();
+      const legacy = await rest<Record<string, unknown>[]>(
+        `booth_photos?draft_expires_at=is.null&status=in.(private,failed)&submitted_to_gallery_at=is.null&created_at=lte.${encodeURIComponent(legacyCutoff)}&select=*`,
+      );
+      void cutoff;
+      for (const row of legacy || []) {
+        const p = photoFromRow(row);
+        if (isDraftExpired(p, nowMs)) merged.set(p.id, p);
+      }
+    } catch (err) {
+      console.warn("[booth:draft:list-legacy]", err);
+    }
+  } else {
+    const s = await readLocal();
+    for (const p of s.photos) {
+      if (isDraftExpired(p, nowMs)) merged.set(p.id, p);
+    }
+  }
+  return [...merged.values()];
 }
 
 export async function listPhotosAdmin(filters?: {

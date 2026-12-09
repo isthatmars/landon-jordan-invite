@@ -60,8 +60,8 @@ export function RsvpCsvExport() {
         <div>
           <p className="text-sm font-semibold tracking-wide text-violet-100">Export guest list (CSV)</p>
           <p className="mt-1 text-xs text-violet-300">
-            One row per party. Additional guests are listed in the Guests column. Sample practice rows
-            are omitted.
+            One row per person (primary guest plus each named companion). Email, phone, and dietary
+            notes appear on the primary row only. Sample practice rows are omitted.
           </p>
         </div>
         <button

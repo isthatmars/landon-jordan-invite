@@ -4,10 +4,13 @@ import type { PartyPerson, RsvpRecord } from "@/lib/types";
 export type RsvpExportAudience = "coming" | "not_coming" | "everyone";
 
 export type RsvpCsvColumnId =
-  | "primaryName"
+  | "rowNumber"
+  | "personName"
+  | "age"
+  | "role"
+  | "primaryGuest"
   | "status"
   | "guestCount"
-  | "guests"
   | "email"
   | "phone"
   | "dietary"
@@ -20,19 +23,28 @@ export const RSVP_CSV_COLUMNS: {
   label: string;
   defaultOn: boolean;
 }[] = [
-  { id: "primaryName", label: "Primary guest name", defaultOn: true },
+  { id: "rowNumber", label: "Row #", defaultOn: true },
+  { id: "personName", label: "Person name", defaultOn: true },
+  { id: "age", label: "Age", defaultOn: true },
+  { id: "role", label: "Role (primary / guest)", defaultOn: true },
+  { id: "primaryGuest", label: "Primary guest (party)", defaultOn: true },
   { id: "status", label: "Attendance / status", defaultOn: true },
-  { id: "guestCount", label: "Guest count", defaultOn: true },
-  { id: "guests", label: "Additional guests", defaultOn: true },
-  { id: "email", label: "Email", defaultOn: true },
-  { id: "phone", label: "Phone", defaultOn: true },
-  { id: "dietary", label: "Food allergies / dietary", defaultOn: true },
-  { id: "notes", label: "Notes / message", defaultOn: true },
-  { id: "submitted", label: "Submitted", defaultOn: true },
-  { id: "updated", label: "Last updated", defaultOn: true },
+  { id: "guestCount", label: "Party guest count", defaultOn: false },
+  { id: "email", label: "Email (primary only)", defaultOn: true },
+  { id: "phone", label: "Phone (primary only)", defaultOn: true },
+  { id: "dietary", label: "Food allergies / dietary (primary only)", defaultOn: false },
+  { id: "notes", label: "Notes / message (primary only)", defaultOn: false },
+  { id: "submitted", label: "Submitted (primary only)", defaultOn: false },
+  { id: "updated", label: "Last updated (primary only)", defaultOn: false },
 ];
 
 const COLUMN_SET = new Set<RsvpCsvColumnId>(RSVP_CSV_COLUMNS.map((c) => c.id));
+
+/** Older export URLs used party-level column ids — map them forward. */
+const LEGACY_COLUMN_ALIASES: Record<string, RsvpCsvColumnId | "drop"> = {
+  primaryName: "personName",
+  guests: "drop",
+};
 
 export const DEFAULT_RSVP_CSV_COLUMNS: RsvpCsvColumnId[] = RSVP_CSV_COLUMNS.filter(
   (c) => c.defaultOn,
@@ -69,12 +81,26 @@ export function filterRsvpsForExport(
   return base.filter(isRsvpNotComing);
 }
 
+function normalizeColumnId(raw: string): RsvpCsvColumnId | "drop" | null {
+  const id = raw.trim();
+  if (!id) return null;
+  const legacy = LEGACY_COLUMN_ALIASES[id];
+  if (legacy === "drop") return "drop";
+  if (legacy) return legacy;
+  if (COLUMN_SET.has(id as RsvpCsvColumnId)) return id as RsvpCsvColumnId;
+  return null;
+}
+
 export function parseRsvpCsvColumns(raw: string | null): RsvpCsvColumnId[] {
   if (!raw?.trim()) return [...DEFAULT_RSVP_CSV_COLUMNS];
-  const ids = raw
-    .split(",")
-    .map((part) => part.trim())
-    .filter((id): id is RsvpCsvColumnId => COLUMN_SET.has(id as RsvpCsvColumnId));
+  const seen = new Set<RsvpCsvColumnId>();
+  const ids: RsvpCsvColumnId[] = [];
+  for (const part of raw.split(",")) {
+    const normalized = normalizeColumnId(part);
+    if (!normalized || normalized === "drop" || seen.has(normalized)) continue;
+    seen.add(normalized);
+    ids.push(normalized);
+  }
   return ids.length > 0 ? ids : [...DEFAULT_RSVP_CSV_COLUMNS];
 }
 
@@ -84,13 +110,22 @@ export function parseRsvpExportAudience(raw: string | null): RsvpExportAudience 
   return "coming";
 }
 
+export function primaryGuestDisplayName(r: RsvpRecord): string {
+  return r.fullName || `${r.firstName} ${r.lastName}`.trim();
+}
+
+function companionDisplayName(person: PartyPerson): string {
+  return `${person.firstName} ${person.lastName}`.trim();
+}
+
 function companionLabel(person: PartyPerson): string {
-  const name = `${person.firstName} ${person.lastName}`.trim();
+  const name = companionDisplayName(person);
   if (!name) return "";
   const age = person.age?.trim();
   return age ? `${name} (age ${age})` : name;
 }
 
+/** Semicolon-separated list — still useful in admin copy/paste flows. */
 export function formatAdditionalGuests(r: RsvpRecord): string {
   return (r.companions || [])
     .map(companionLabel)
@@ -135,28 +170,54 @@ function formatTimestamp(iso: string | null | undefined): string {
   return d.toISOString();
 }
 
-function cellValue(r: RsvpRecord, column: RsvpCsvColumnId): string {
+type CsvGuestLine = { isPrimary: boolean; companion?: PartyPerson };
+
+function guestLinesForRsvp(r: RsvpRecord): CsvGuestLine[] {
+  const lines: CsvGuestLine[] = [{ isPrimary: true }];
+  for (const companion of r.companions || []) {
+    if (!companionDisplayName(companion)) continue;
+    lines.push({ isPrimary: false, companion });
+  }
+  return lines;
+}
+
+function guestCellValue(
+  r: RsvpRecord,
+  line: CsvGuestLine,
+  rowNumber: number,
+  column: RsvpCsvColumnId,
+): string {
+  const primaryOnly = line.isPrimary;
+
   switch (column) {
-    case "primaryName":
-      return r.fullName || `${r.firstName} ${r.lastName}`.trim();
+    case "rowNumber":
+      return String(rowNumber);
+    case "personName":
+      return line.isPrimary
+        ? primaryGuestDisplayName(r)
+        : companionDisplayName(line.companion!);
+    case "age":
+      return line.isPrimary ? "" : line.companion?.age?.trim() || "";
+    case "role":
+      return line.isPrimary ? "Primary" : "Guest";
+    case "primaryGuest":
+      return line.isPrimary ? "" : primaryGuestDisplayName(r);
     case "status":
       return formatStatus(r);
     case "guestCount":
-      return String(r.guestCount ?? "");
-    case "guests":
-      return formatAdditionalGuests(r);
+      return primaryOnly ? String(r.guestCount ?? "") : "";
     case "email":
-      return r.email || "";
+      return primaryOnly ? r.email || "" : "";
     case "phone":
-      return r.phone || "";
+      return primaryOnly ? r.phone || "" : "";
     case "dietary":
-      return formatDietary(r);
+      return primaryOnly ? formatDietary(r) : "";
     case "notes":
-      return formatNotes(r);
+      return primaryOnly ? formatNotes(r) : "";
     case "submitted":
-      return formatTimestamp(r.formCompletedAt || r.createdAt);
+      return primaryOnly ? formatTimestamp(r.formCompletedAt || r.createdAt) : "";
     case "updated":
-      return formatTimestamp(r.updatedAt);
+      return primaryOnly ? formatTimestamp(r.updatedAt) : "";
     default:
       return "";
   }
@@ -177,8 +238,16 @@ export function buildRsvpCsv(
     (id) => RSVP_CSV_COLUMNS.find((c) => c.id === id)?.label || id,
   );
   const lines = [headerLabels.map(escapeCsvCell).join(",")];
+  let rowNumber = 0;
   for (const r of rsvps) {
-    lines.push(columns.map((col) => escapeCsvCell(cellValue(r, col))).join(","));
+    for (const line of guestLinesForRsvp(r)) {
+      rowNumber += 1;
+      lines.push(
+        columns
+          .map((col) => escapeCsvCell(guestCellValue(r, line, rowNumber, col)))
+          .join(","),
+      );
+    }
   }
   return `${lines.join("\r\n")}\r\n`;
 }

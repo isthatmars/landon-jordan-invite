@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  buildGroupSmsBatches,
+  buildGroupSmsBatchesFromPhoneGroups,
   buildSingleSmsUrl,
   canOpenSmsInBrowser,
   countAddressesInSmsUrl,
@@ -19,6 +19,10 @@ import {
   type SmsSendMode,
   uniqueSmsPhones,
 } from "@/lib/sms-deep-link";
+import {
+  chunkSmsPhonesForDisplay,
+  syncStableSmsBatches,
+} from "@/lib/sms-stable-batches";
 import type { RsvpRecord, SiteContent } from "@/lib/types";
 
 type Flash = (msg: string, tone?: "ok" | "warn") => void;
@@ -94,9 +98,26 @@ export function SmsFromPhonePanel({
     [phoneLabels],
   );
 
+  const stablePhoneGroups = useMemo(() => {
+    if (typeof window === "undefined") {
+      return chunkSmsPhonesForDisplay(phones, GROUP_SMS_BATCH_SIZE);
+    }
+    return syncStableSmsBatches({
+      phones,
+      segment,
+      selectedIds: segment === "selected" ? selectedIds : undefined,
+      batchSize: GROUP_SMS_BATCH_SIZE,
+    });
+  }, [phones, segment, selectedIds]);
+
   const groupBatches = useMemo(
-    () => buildGroupSmsBatches({ phones, body, platform }),
-    [phones, body, platform],
+    () =>
+      buildGroupSmsBatchesFromPhoneGroups({
+        phoneGroups: stablePhoneGroups,
+        body,
+        platform,
+      }),
+    [stablePhoneGroups, body, platform],
   );
   const groupNeedsBatches = groupBatches.length > 1;
   const groupBatchesCollapsedToOne =
@@ -253,33 +274,6 @@ export function SmsFromPhonePanel({
     };
   }, [sendMode, advanceOneByOne, canLaunchMessages]);
 
-  useEffect(() => {
-    if (sendMode !== "group" || !canLaunchMessages || !groupNeedsBatches) return;
-
-    const onReturnToPage = () => {
-      if (document.visibilityState === "hidden") return;
-      if (!awaitingMessagesReturn.current) return;
-      const now = Date.now();
-      if (now - lastReturnHandledAt.current < 900) return;
-      lastReturnHandledAt.current = now;
-      awaitingMessagesReturn.current = false;
-      advanceGroupBatch(true);
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") onReturnToPage();
-    };
-
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pageshow", onReturnToPage);
-    window.addEventListener("focus", onReturnToPage);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pageshow", onReturnToPage);
-      window.removeEventListener("focus", onReturnToPage);
-    };
-  }, [sendMode, advanceGroupBatch, canLaunchMessages, groupNeedsBatches]);
-
   const atLastGuest = phones.length > 0 && oneByOneIndex >= phones.length - 1;
   const atLastBatch =
     groupBatches.length > 0 && groupBatchIndex >= groupBatches.length - 1;
@@ -355,8 +349,9 @@ export function SmsFromPhonePanel({
           <span>
             <strong className="text-white font-semibold">Group batches</strong> —{" "}
             <strong className="text-neon-teal font-semibold">up to {GROUP_SMS_BATCH_SIZE} people</strong>{" "}
-            in one Messages thread per batch. After each Send, come back here — the next batch opens
-            automatically. Pick this if you expected ~10 guests per text, not one at a time.
+            in one Messages thread per batch. Batches stay the same on this phone; new RSVPs join
+            new batches. Tap <strong className="text-white font-semibold">Next batch</strong> or another
+            Open batch button when you’re ready.
           </span>
         </label>
       </fieldset>
@@ -442,9 +437,9 @@ export function SmsFromPhonePanel({
 
       {sendMode === "group" && groupNeedsBatches && !groupBatchesCollapsedToOne && (
         <p className="text-xs text-neon-gold leading-relaxed">
-          Split into <strong className="text-white">{groupBatches.length} batches</strong> (about{" "}
-          {GROUP_SMS_BATCH_SIZE} numbers each). After Send, come back here — the next batch opens
-          automatically.
+          <strong className="text-white">{stablePhoneGroups.length} batches</strong> (about{" "}
+          {GROUP_SMS_BATCH_SIZE} numbers each). Membership is frozen on this device — guests you
+          already grouped won’t move when new phones show up.
         </p>
       )}
 
@@ -484,12 +479,12 @@ export function SmsFromPhonePanel({
             <>
               <p>
                 Tap <strong className="text-white font-semibold">Open batch 1 of {groupBatches.length}</strong>{" "}
-                (or any batch below). Wait for every name to load in To, tap Send, then return to
-                Safari — the next batch opens automatically.
+                (or any batch below). Wait for every name to load in To, tap Send, then use{" "}
+                <strong className="text-white font-semibold">Next batch</strong> when you’re ready for
+                the next thread.
               </p>
               <p className="text-xs text-violet-400 leading-relaxed">
-                Auto-advance runs when you return to this tab. Use Next batch or another Open batch
-                button if the next thread doesn’t open.
+                Group batches do not auto-advance when you return here — only one-at-a-time mode does.
               </p>
               {groupBatchStarted && (
                 <p className="text-neon-teal">
@@ -517,7 +512,33 @@ export function SmsFromPhonePanel({
             </p>
           )}
         </div>
-      ) : (
+      ) : null}
+
+      {sendMode === "group" && stablePhoneGroups.length > 1 && !groupBatchesCollapsedToOne && (
+        <div className="space-y-3 border border-violet-500/30 rounded-lg p-3">
+          <p className="text-xs text-violet-300 font-semibold tracking-wide">
+            Who’s in each batch (saved on this phone)
+          </p>
+          {stablePhoneGroups.map((group, i) => (
+            <div key={`stable-batch-${i}`}>
+              <p className="text-xs text-neon-teal mb-1">
+                Batch {i + 1}{" "}
+                <span className="text-violet-400">({group.length} guest{group.length === 1 ? "" : "s"})</span>
+              </p>
+              <ul className="text-xs text-violet-300 space-y-0.5 font-mono pl-1">
+                {group.map((phone) => (
+                  <li key={phone}>
+                    <span className="text-violet-200">{labelForPhone(phone)}</span>{" "}
+                    <span className="text-neon-teal">{phone}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {sendMode === "one-by-one" ? (
         <div className="text-sm text-violet-200 leading-relaxed space-y-2">
           <p>
             Edit the message above, then tap{" "}
@@ -546,7 +567,7 @@ export function SmsFromPhonePanel({
             </p>
           )}
         </div>
-      )}
+      ) : null}
 
       {detected === "android" && (
         <label className="inline-flex items-center gap-2 text-xs text-violet-300">

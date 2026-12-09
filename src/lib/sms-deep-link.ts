@@ -261,6 +261,32 @@ export function buildGroupSmsBatches(opts: {
   return batches;
 }
 
+/**
+ * Build group SMS links from pre-assigned phone groups (stable batches).
+ * Each group may shrink further if a URL would exceed length limits.
+ */
+export function buildGroupSmsBatchesFromPhoneGroups(opts: {
+  phoneGroups: string[][];
+  body?: string;
+  platform?: SmsClientPlatform;
+  maxBatchSize?: number;
+  maxUrlLength?: number;
+}): GroupSmsBatch[] {
+  const batches: GroupSmsBatch[] = [];
+  for (const group of opts.phoneGroups) {
+    if (group.length === 0) continue;
+    const sub = buildGroupSmsBatches({
+      phones: group,
+      body: opts.body,
+      platform: opts.platform,
+      maxBatchSize: opts.maxBatchSize,
+      maxUrlLength: opts.maxUrlLength,
+    });
+    batches.push(...sub);
+  }
+  return batches;
+}
+
 export function canOpenSmsInBrowser(platform: SmsClientPlatform): boolean {
   return platform === "ios" || platform === "android";
 }

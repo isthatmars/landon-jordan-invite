@@ -115,7 +115,6 @@ export function PhotoBooth() {
   const [dragOver, setDragOver] = useState(false);
   const [rsvpPrompt, setRsvpPrompt] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const entryFileRef = useRef<HTMLInputElement>(null);
   const pendingAction = useRef<
     "ai" | "throwback" | "myphotos" | "submit" | "download" | null
   >(null);
@@ -149,6 +148,7 @@ export function PhotoBooth() {
     }, PROGRESS_TICK_MS);
   }, [clearProgressTicker, setProgressBoth]);
 
+  /** Request finished — ease through finalize (~95%) then 100% without a hard jump from mid-range. */
   const completeProgress = useCallback(async () => {
     clearProgressTicker();
     const from = progressValueRef.current;
@@ -161,7 +161,6 @@ export function PhotoBooth() {
   }, [clearProgressTicker, setProgressBoth]);
 
   useEffect(() => () => clearProgressTicker(), [clearProgressTicker]);
-
   const applyDraft = useCallback(
     (
       latest?: {
@@ -617,6 +616,8 @@ export function PhotoBooth() {
     setStep("generate");
     setPolaroidPhase("idle");
     setFlash(false);
+    setResultUrl(null);
+    setResultId(null);
     startProgressTicker();
 
     // Flash → eject blank polaroid while request runs

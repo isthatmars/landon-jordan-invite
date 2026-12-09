@@ -20,12 +20,13 @@ export async function GET(request: Request) {
   const ip = hashIp(clientIp(request));
 
   if (!guestEmail) {
+    const rate = await getRateLimitStatus(null, ip);
     return NextResponse.json({
       authenticated: false,
       guest: null,
       photos: [],
       latestDraft: null,
-      rate: null,
+      rate,
       ai,
     });
   }

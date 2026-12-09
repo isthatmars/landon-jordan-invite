@@ -296,6 +296,12 @@ export function SmsFromPhonePanel({
           <option value="all">Everyone with a phone on file</option>
           <option value="incomplete">Started RSVP but didn’t finish (with phone)</option>
         </select>
+        <p className="mt-2 text-xs text-violet-400 leading-relaxed">
+          We don’t know if a guest uses iPhone or Android — RSVPs only store phone numbers, and
+          both can receive the same text. To send in two smaller waves, check the guests for batch A
+          on the RSVP list, pick <strong className="text-violet-200">Only RSVPs I checked</strong>,
+          text them, then repeat with batch B.
+        </p>
       </label>
 
       <p className="text-sm text-neon-teal">

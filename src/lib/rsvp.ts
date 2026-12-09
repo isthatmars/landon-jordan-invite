@@ -238,14 +238,20 @@ export function adminDisplayName(
   return (rsvp.fullName || `${rsvp.firstName || ""} ${rsvp.lastName || ""}`).trim();
 }
 
+function hasUsablePhoneDigits(phone: string | undefined): boolean {
+  const d = (phone || "").replace(/\D/g, "");
+  return d.length >= 7;
+}
+
 /**
- * Admin guest list / abandoned digests: hide empty draft stubs with no name
- * and no email (nothing to identify or Resend to). Phone-only stubs still hide.
+ * Admin guest list / abandoned digests: hide empty draft stubs with no name,
+ * email, or phone.
  */
 export function hasUsableAdminContact(
-  rsvp: Pick<RsvpRecord, "fullName" | "firstName" | "lastName" | "email">,
+  rsvp: Pick<RsvpRecord, "fullName" | "firstName" | "lastName" | "email" | "phone">,
 ): boolean {
   if (rsvp.email?.trim()) return true;
+  if (hasUsablePhoneDigits(rsvp.phone)) return true;
   return Boolean(adminDisplayName(rsvp));
 }
 

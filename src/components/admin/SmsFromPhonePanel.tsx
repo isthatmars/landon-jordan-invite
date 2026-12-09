@@ -98,16 +98,19 @@ export function SmsFromPhonePanel({
     [phoneLabels],
   );
 
-  const stablePhoneGroups = useMemo(() => {
-    if (typeof window === "undefined") {
-      return chunkSmsPhonesForDisplay(phones, GROUP_SMS_BATCH_SIZE);
-    }
-    return syncStableSmsBatches({
-      phones,
-      segment,
-      selectedIds: segment === "selected" ? selectedIds : undefined,
-      batchSize: GROUP_SMS_BATCH_SIZE,
-    });
+  const [stablePhoneGroups, setStablePhoneGroups] = useState<string[][]>(() =>
+    chunkSmsPhonesForDisplay(phones, GROUP_SMS_BATCH_SIZE),
+  );
+
+  useEffect(() => {
+    setStablePhoneGroups(
+      syncStableSmsBatches({
+        phones,
+        segment,
+        selectedIds: segment === "selected" ? selectedIds : undefined,
+        batchSize: GROUP_SMS_BATCH_SIZE,
+      }),
+    );
   }, [phones, segment, selectedIds]);
 
   const groupBatches = useMemo(

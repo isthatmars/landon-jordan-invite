@@ -115,15 +115,11 @@ export function PhotoBooth() {
   const [dragOver, setDragOver] = useState(false);
   const [rsvpPrompt, setRsvpPrompt] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-<<<<<<< /tmp/booth-merged.tsx
-  const pendingAction = useRef<"ai" | "throwback" | "myphotos" | "submit" | null>(null);
-=======
   const entryFileRef = useRef<HTMLInputElement>(null);
   const pendingAction = useRef<
     "ai" | "throwback" | "myphotos" | "submit" | "download" | null
   >(null);
   const pendingDownloadId = useRef<string | null>(null);
->>>>>>> /tmp/booth-pr.tsx
   const pendingFile = useRef<File | null>(null);
   const propFlashTimer = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
@@ -131,7 +127,6 @@ export function PhotoBooth() {
   const progressValueRef = useRef(12);
   const rsvpPromptedFor = useRef<string | null>(null);
 
-<<<<<<< HEAD
   const clearProgressTicker = useCallback(() => {
     if (progressTimerRef.current != null) {
       window.clearInterval(progressTimerRef.current);
@@ -154,7 +149,6 @@ export function PhotoBooth() {
     }, PROGRESS_TICK_MS);
   }, [clearProgressTicker, setProgressBoth]);
 
-  /** Request finished — ease through finalize (~95%) then 100% without a hard jump from mid-range. */
   const completeProgress = useCallback(async () => {
     clearProgressTicker();
     const from = progressValueRef.current;
@@ -167,7 +161,7 @@ export function PhotoBooth() {
   }, [clearProgressTicker, setProgressBoth]);
 
   useEffect(() => () => clearProgressTicker(), [clearProgressTicker]);
-=======
+
   const applyDraft = useCallback(
     (
       latest?: {
@@ -220,7 +214,6 @@ export function PhotoBooth() {
     },
     [draftExpiresAt, resultId, resultUrl, uploadId],
   );
->>>>>>> 0ec55dc (fix(booth): retain AI draft photos for 24 hours)
 
   const refreshSession = useCallback(async () => {
     const res = await fetch("/api/booth/session");
@@ -248,13 +241,8 @@ export function PhotoBooth() {
       setFirstName(data.guest.firstName || "");
     } else {
       setGuest(null);
-<<<<<<< /tmp/booth-merged.tsx
       setPhotos(data.photos || []);
       setRate(data.rate ?? null);
-=======
-      setPhotos([]);
-      setRate(data.rate || null);
->>>>>>> /tmp/booth-pr.tsx
     }
     applyDraft(data.latestDraft || null);
     setLoading(false);
@@ -629,13 +617,7 @@ export function PhotoBooth() {
     setStep("generate");
     setPolaroidPhase("idle");
     setFlash(false);
-<<<<<<< HEAD
-    setResultUrl(null);
-    setResultId(null);
     startProgressTicker();
-=======
-    setProgress(18);
->>>>>>> 0ec55dc (fix(booth): retain AI draft photos for 24 hours)
 
     // Flash → eject blank polaroid while request runs
     requestAnimationFrame(() => {
@@ -677,15 +659,10 @@ export function PhotoBooth() {
         return;
       }
 
-<<<<<<< HEAD
       await completeProgress();
-      setResultId(data.photoId || null);
-=======
-      setProgress(100);
       const nextId = data.photoId || null;
       const nextUrl = data.rawUrl || data.brandedUrl || null;
       const nextExpires = data.draftExpiresAt || null;
->>>>>>> 0ec55dc (fix(booth): retain AI draft photos for 24 hours)
       // Hold blank eject, then develop once AI image is ready (never reveal early)
       setPolaroidPhase("eject");
       await new Promise((r) => setTimeout(r, 700));

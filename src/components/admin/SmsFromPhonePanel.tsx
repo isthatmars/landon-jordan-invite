@@ -7,8 +7,10 @@ import {
   defaultPartySmsBody,
   detectSmsClientPlatform,
   formatPhonesForClipboard,
+  IOS_GROUP_SMS_SOFT_LIMIT,
   normalizePhoneForSms,
   pickPhoneRecipients,
+  pickSegmentRsvps,
   type SmsAudienceSegment,
   type SmsSendMode,
   uniqueSmsPhones,
@@ -31,14 +33,16 @@ export function SmsFromPhonePanel({
   const [segment, setSegment] = useState<SmsAudienceSegment>("attending");
   const [body, setBody] = useState(() => defaultPartySmsBody(content));
   const [forceIosLink, setForceIosLink] = useState(false);
-  const [sendMode, setSendMode] = useState<SmsSendMode>("group");
+  const detected = useMemo(() => detectSmsClientPlatform(), []);
+  const [sendMode, setSendMode] = useState<SmsSendMode>(() =>
+    detectSmsClientPlatform() === "android" ? "one-by-one" : "group",
+  );
   const [oneByOneIndex, setOneByOneIndex] = useState(0);
   const [oneByOneStarted, setOneByOneStarted] = useState(false);
   const [oneByOneFinished, setOneByOneFinished] = useState(false);
   const awaitingMessagesReturn = useRef(false);
   const lastReturnHandledAt = useRef(0);
 
-  const detected = useMemo(() => detectSmsClientPlatform(), []);
   const platform =
     forceIosLink || detected !== "android"
       ? "ios"
@@ -55,6 +59,18 @@ export function SmsFromPhonePanel({
   );
 
   const phones = useMemo(() => uniqueSmsPhones(recipients), [recipients]);
+
+  const segmentRsvps = useMemo(
+    () =>
+      pickSegmentRsvps(
+        rsvps,
+        segment,
+        segment === "selected" ? selectedIds : undefined,
+      ),
+    [rsvps, segment, selectedIds],
+  );
+
+  const missingPhoneCount = segmentRsvps.length - recipients.length;
 
   const phoneLabels = useMemo(() => {
     const map = new Map<string, string>();
@@ -202,9 +218,25 @@ export function SmsFromPhonePanel({
         <h2 className="text-lg font-bold tracking-wide">Text from this phone</h2>
         <p className="mt-1 text-sm text-violet-200 leading-relaxed">
           Mass email goes through the site; texts don’t. This opens{" "}
-          <strong className="text-white font-semibold">Messages</strong> on Kathy’s iPhone (or Mac)
-          with guests pre-filled — you review and tap Send. Nothing is sent automatically.
+          <strong className="text-white font-semibold">Messages</strong> on the phone Kathy is
+          holding — guests pre-filled when the OS allows it. Nothing is sent until she taps Send.
+          Guest phones (Android vs iPhone) don’t change the link; only Kathy’s phone and browser
+          matter.
         </p>
+        {detected === "unknown" && (
+          <p className="mt-2 text-xs text-neon-gold leading-relaxed">
+            On a computer? Use <strong className="text-white font-semibold">Copy SMS link</strong>{" "}
+            and open it in <strong className="text-white font-semibold">Safari on Kathy’s iPhone</strong>
+            , or open Admin on her phone directly.
+          </p>
+        )}
+        {detected === "android" && (
+          <p className="mt-2 text-xs text-neon-gold leading-relaxed">
+            Android can’t reliably fill a big group thread from a web link — use{" "}
+            <strong className="text-white font-semibold">One by one</strong> (default here) or copy
+            numbers and paste into Messages.
+          </p>
+        )}
       </div>
 
       <fieldset className="space-y-2">
@@ -219,7 +251,9 @@ export function SmsFromPhonePanel({
           />
           <span>
             <strong className="text-white font-semibold">Group chat</strong> — one thread with every
-            number filled in (best for a single blast).
+            number filled in (works best on{" "}
+            <strong className="text-white font-semibold">iPhone Safari</strong>; Android often
+            opens only one person).
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm text-violet-200 cursor-pointer">
@@ -262,6 +296,12 @@ export function SmsFromPhonePanel({
           <option value="all">Everyone with a phone on file</option>
           <option value="incomplete">Started RSVP but didn’t finish (with phone)</option>
         </select>
+        <p className="mt-2 text-xs text-violet-400 leading-relaxed">
+          RSVPs only store phone numbers (not iPhone vs Android) — both receive the same SMS. To send
+          in waves, check batch A on the RSVP list, choose{" "}
+          <strong className="text-violet-200">Only RSVPs I checked</strong>, text, then repeat for
+          batch B.
+        </p>
       </label>
 
       <p className="text-sm text-neon-teal">
@@ -271,6 +311,26 @@ export function SmsFromPhonePanel({
           ? ` (${recipients.length} RSVPs — duplicates merged)`
           : ""}
       </p>
+      {missingPhoneCount > 0 && (
+        <p className="text-xs text-violet-400 leading-relaxed">
+          {missingPhoneCount} RSVPs in this audience have no usable phone number (too short or blank)
+          — they’re not in the list above.
+        </p>
+      )}
+      {sendMode === "group" && platform === "android" && phones.length > 1 && (
+        <p className="text-xs text-neon-gold leading-relaxed">
+          Group links on Android usually won’t pre-fill every guest. Switch to One by one, or check
+          “Use iPhone/Mac link” and open the copied link on Kathy’s iPhone.
+        </p>
+      )}
+      {sendMode === "group" &&
+        platform === "ios" &&
+        phones.length > IOS_GROUP_SMS_SOFT_LIMIT && (
+          <p className="text-xs text-neon-gold leading-relaxed">
+            {phones.length} numbers may be too many for one Messages link. Try One by one, or send in
+            a few smaller batches from checked RSVPs.
+          </p>
+        )}
 
       {sendMode === "group" ? (
         <p className="text-sm text-violet-200 leading-relaxed">
@@ -310,14 +370,14 @@ export function SmsFromPhonePanel({
         </div>
       )}
 
-      {(detected === "unknown" || detected === "android") && (
+      {detected === "android" && (
         <label className="inline-flex items-center gap-2 text-xs text-violet-300">
           <input
             type="checkbox"
-            checked={forceIosLink || detected !== "android"}
+            checked={forceIosLink}
             onChange={(e) => setForceIosLink(e.target.checked)}
           />
-          Use iPhone/Mac link (for Kathy’s phone)
+          Use iPhone/Mac link (copy and open on Kathy’s iPhone — not for sending from this Android)
         </label>
       )}
 

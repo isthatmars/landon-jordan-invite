@@ -9,6 +9,7 @@ import {
 } from "@/lib/rsvp-csv";
 
 export function RsvpCsvExport() {
+  const [expanded, setExpanded] = useState(false);
   const [audience, setAudience] = useState<RsvpExportAudience>("coming");
   const [columns, setColumns] = useState<Set<RsvpCsvColumnId>>(
     () => new Set(DEFAULT_RSVP_CSV_COLUMNS),
@@ -38,14 +39,39 @@ export function RsvpCsvExport() {
 
   const canDownload = columns.size > 0;
 
+  if (!expanded) {
+    return (
+      <div className="mb-5">
+        <button
+          type="button"
+          className="btn-pink-outline w-full max-w-md px-6 py-3 text-base font-semibold tracking-wide sm:w-auto"
+          onClick={() => setExpanded(true)}
+          aria-expanded={false}
+        >
+          Export list
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="mb-5 rounded-xl border border-white/15 bg-black/25 p-4 space-y-3">
-      <div>
-        <p className="text-sm font-semibold tracking-wide text-violet-100">Export guest list (CSV)</p>
-        <p className="mt-1 text-xs text-violet-300">
-          One row per party. Additional guests are listed in the Guests column. Sample practice rows
-          are omitted.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold tracking-wide text-violet-100">Export guest list (CSV)</p>
+          <p className="mt-1 text-xs text-violet-300">
+            One row per party. Additional guests are listed in the Guests column. Sample practice rows
+            are omitted.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="text-xs font-medium text-violet-300 underline-offset-2 hover:text-violet-100 hover:underline shrink-0"
+          onClick={() => setExpanded(false)}
+          aria-expanded
+        >
+          Hide options
+        </button>
       </div>
       <label className="block text-sm">
         <span className="label-muted">Who to include</span>

@@ -2,10 +2,8 @@ import type { MessageLog, RsvpRecord, SiteContent } from "@/lib/types";
 
 export type SmsAudienceSegment = "selected" | "attending" | "all" | "incomplete";
 
-/** Some iOS builds struggle above ~10; group MMS also gets unwieldy. */
-export const SMS_RECIPIENT_CAUTION_COUNT = 10;
-/** Reported failures on some devices beyond ~25 addresses in one `sms:` link. */
-export const SMS_RECIPIENT_SOFT_LIMIT = 25;
+/** Group MMS thread vs private one-recipient composer per send. */
+export type SmsSendMode = "group" | "one-by-one";
 
 export type SmsClientPlatform = "ios" | "android" | "unknown";
 
@@ -110,6 +108,28 @@ export function buildGroupSmsUrl(opts: {
   return `sms://open?addresses=${addresses}`;
 }
 
+/** Single-recipient composer — used for one-by-one texting on iOS. */
+export function buildSingleSmsUrl(opts: {
+  phone: string;
+  body?: string;
+  platform?: SmsClientPlatform;
+}): string | null {
+  const phones = dedupeNormalizedPhones([opts.phone]);
+  if (phones.length === 0) return null;
+  const address = phones[0]!;
+  const trimmedBody = opts.body?.trim();
+  const encodedBody = trimmedBody ? encodeURIComponent(trimmedBody) : "";
+  const platform = opts.platform ?? detectSmsClientPlatform();
+
+  if (platform === "android") {
+    if (encodedBody) return `sms:${address};?&body=${encodedBody}`;
+    return `sms:${address}`;
+  }
+
+  if (encodedBody) return `sms:${address}&body=${encodedBody}`;
+  return `sms:${address}`;
+}
+
 export function formatPhonesForClipboard(phones: string[]): string {
   return phones.join("\n");
 }
@@ -120,25 +140,4 @@ export function defaultPartySmsBody(content: SiteContent | null): string {
   const where = venue ? ` at ${venue}` : "";
   const url = "https://www.landonandjordan.com";
   return `Hey! Quick note from Landon & Jordan's crew — ${date}${where}. Details & RSVP: ${url}`;
-}
-
-export function smsRecipientWarnings(count: number): string[] {
-  const warnings: string[] = [];
-  if (count === 0) {
-    warnings.push("No phone numbers in this group — pick another audience or finish RSVPs.");
-  }
-  if (count > SMS_RECIPIENT_CAUTION_COUNT) {
-    warnings.push(
-      `${count} numbers may be heavy for one group thread on iPhone — Apple does not document limits; some phones fail above ~10–25. You can send in batches from RSVPs.`,
-    );
-  }
-  if (count > SMS_RECIPIENT_SOFT_LIMIT) {
-    warnings.push(
-      `This exceeds our soft limit (${SMS_RECIPIENT_SOFT_LIMIT}+). Strongly consider splitting into two texts.`,
-    );
-  }
-  warnings.push(
-    "Opens Messages on this device — texts send from Kathy’s number after you tap Send. This is not automated SMS.",
-  );
-  return warnings;
 }

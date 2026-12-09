@@ -1,14 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildGroupSmsUrl,
+  buildSingleSmsUrl,
   defaultPartySmsBody,
   detectSmsClientPlatform,
   formatPhonesForClipboard,
+  normalizePhoneForSms,
   pickPhoneRecipients,
-  smsRecipientWarnings,
   type SmsAudienceSegment,
+  type SmsSendMode,
   uniqueSmsPhones,
 } from "@/lib/sms-deep-link";
 import type { RsvpRecord, SiteContent } from "@/lib/types";
@@ -29,6 +31,12 @@ export function SmsFromPhonePanel({
   const [segment, setSegment] = useState<SmsAudienceSegment>("attending");
   const [body, setBody] = useState(() => defaultPartySmsBody(content));
   const [forceIosLink, setForceIosLink] = useState(false);
+  const [sendMode, setSendMode] = useState<SmsSendMode>("group");
+  const [oneByOneIndex, setOneByOneIndex] = useState(0);
+  const [oneByOneStarted, setOneByOneStarted] = useState(false);
+  const [oneByOneFinished, setOneByOneFinished] = useState(false);
+  const awaitingMessagesReturn = useRef(false);
+  const lastReturnHandledAt = useRef(0);
 
   const detected = useMemo(() => detectSmsClientPlatform(), []);
   const platform =
@@ -47,11 +55,43 @@ export function SmsFromPhonePanel({
   );
 
   const phones = useMemo(() => uniqueSmsPhones(recipients), [recipients]);
+
+  const phoneLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of recipients) {
+      const n = normalizePhoneForSms(r.phone);
+      if (!n || map.has(n)) continue;
+      const name = r.fullName?.trim() || [r.firstName, r.lastName].filter(Boolean).join(" ").trim();
+      map.set(n, name || r.phone);
+    }
+    return map;
+  }, [recipients]);
+
+  const labelForPhone = useCallback(
+    (phone: string) => phoneLabels.get(phone) ?? phone,
+    [phoneLabels],
+  );
+
   const smsUrl = useMemo(
     () => buildGroupSmsUrl({ phones, body, platform }),
     [phones, body, platform],
   );
-  const warnings = useMemo(() => smsRecipientWarnings(phones.length), [phones.length]);
+
+  const currentPhone = phones[oneByOneIndex] ?? null;
+  const singleSmsUrl = useMemo(
+    () =>
+      currentPhone
+        ? buildSingleSmsUrl({ phone: currentPhone, body, platform })
+        : null,
+    [currentPhone, body, platform],
+  );
+
+  useEffect(() => {
+    setOneByOneIndex(0);
+    setOneByOneStarted(false);
+    setOneByOneFinished(false);
+    awaitingMessagesReturn.current = false;
+  }, [phones, segment, sendMode]);
 
   const copy = async (text: string, okMsg: string) => {
     try {
@@ -62,13 +102,99 @@ export function SmsFromPhonePanel({
     }
   };
 
-  const openMessages = () => {
+  const openSmsUrl = useCallback((url: string) => {
+    awaitingMessagesReturn.current = true;
+    window.location.href = url;
+  }, []);
+
+  const openGroupMessages = () => {
     if (!smsUrl) {
       onFlash("No phone numbers in this group", "warn");
       return;
     }
-    window.location.href = smsUrl;
+    openSmsUrl(smsUrl);
   };
+
+  const openOneByOneAt = useCallback(
+    (index: number) => {
+      const phone = phones[index];
+      if (!phone) {
+        onFlash("No more numbers in this list", "warn");
+        awaitingMessagesReturn.current = false;
+        return;
+      }
+      const url = buildSingleSmsUrl({ phone, body, platform });
+      if (!url) {
+        onFlash("Invalid number", "warn");
+        return;
+      }
+      setOneByOneIndex(index);
+      setOneByOneStarted(true);
+      openSmsUrl(url);
+    },
+    [phones, body, platform, openSmsUrl, onFlash],
+  );
+
+  const advanceOneByOne = useCallback(
+    (openMessages: boolean) => {
+      const next = oneByOneIndex + 1;
+      if (next >= phones.length) {
+        awaitingMessagesReturn.current = false;
+        setOneByOneFinished(true);
+        onFlash("All guests texted — you’re done!", "ok");
+        return;
+      }
+      if (openMessages) openOneByOneAt(next);
+      else setOneByOneIndex(next);
+    },
+    [oneByOneIndex, phones.length, openOneByOneAt, onFlash],
+  );
+
+  const skipOneByOne = useCallback(() => {
+    const next = oneByOneIndex + 1;
+    awaitingMessagesReturn.current = false;
+    if (next >= phones.length) {
+      setOneByOneIndex(Math.max(0, phones.length - 1));
+      onFlash("Skipped to the end of the list", "ok");
+      return;
+    }
+    setOneByOneIndex(next);
+    onFlash(`Skipped to ${next + 1} of ${phones.length}`, "ok");
+  }, [oneByOneIndex, phones.length, onFlash]);
+
+  useEffect(() => {
+    if (sendMode !== "one-by-one") return;
+
+    const onReturnToPage = () => {
+      if (document.visibilityState === "hidden") return;
+      if (!awaitingMessagesReturn.current) return;
+      const now = Date.now();
+      if (now - lastReturnHandledAt.current < 900) return;
+      lastReturnHandledAt.current = now;
+      awaitingMessagesReturn.current = false;
+      advanceOneByOne(true);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onReturnToPage();
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onReturnToPage);
+    window.addEventListener("focus", onReturnToPage);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onReturnToPage);
+      window.removeEventListener("focus", onReturnToPage);
+    };
+  }, [sendMode, advanceOneByOne]);
+
+  const atLastGuest = phones.length > 0 && oneByOneIndex >= phones.length - 1;
+
+  const messageFieldLabel =
+    sendMode === "one-by-one"
+      ? "Message for every guest (edit here first — same text in each chat)"
+      : "Message (optional — edit before sending in Messages)";
 
   return (
     <section className="admin-panel border border-neon-teal/35 p-5 space-y-4">
@@ -81,8 +207,39 @@ export function SmsFromPhonePanel({
         </p>
       </div>
 
+      <fieldset className="space-y-2">
+        <legend className="label-muted">How should Messages open?</legend>
+        <label className="flex items-start gap-2 text-sm text-violet-200 cursor-pointer">
+          <input
+            type="radio"
+            name="sms-send-mode"
+            className="mt-1"
+            checked={sendMode === "group"}
+            onChange={() => setSendMode("group")}
+          />
+          <span>
+            <strong className="text-white font-semibold">Group chat</strong> — one thread with every
+            number filled in (best for a single blast).
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm text-violet-200 cursor-pointer">
+          <input
+            type="radio"
+            name="sms-send-mode"
+            className="mt-1"
+            checked={sendMode === "one-by-one"}
+            onChange={() => setSendMode("one-by-one")}
+          />
+          <span>
+            <strong className="text-white font-semibold">One by one</strong> — same message to each
+            guest, one chat at a time. After Send, coming back to Safari opens the next guest
+            automatically.
+          </span>
+        </label>
+      </fieldset>
+
       <label className="block">
-        <span className="label-muted">Message (optional — edit before sending in Messages)</span>
+        <span className="label-muted">{messageFieldLabel}</span>
         <textarea
           className="input-dark min-h-[100px]"
           value={body}
@@ -115,41 +272,97 @@ export function SmsFromPhonePanel({
           : ""}
       </p>
 
-      <ul className="text-xs text-amber-200/95 space-y-1 list-disc pl-4">
-        {warnings.map((w) => (
-          <li key={w}>{w}</li>
-        ))}
-        <li>
-          iPhone uses a <strong className="text-amber-100">group MMS thread</strong> when there are
-          multiple recipients — guests may see each other’s numbers.
-        </li>
-        <li>
-          Link format on this device:{" "}
-          <span className="text-violet-300">
-            {platform === "android" ? "Android multi-recipient" : "iOS / Mac `open?addresses=`"}
-          </span>
-          {(detected === "unknown" || detected === "android") && (
-            <label className="ml-2 inline-flex items-center gap-1 text-violet-200">
-              <input
-                type="checkbox"
-                checked={forceIosLink || detected !== "android"}
-                onChange={(e) => setForceIosLink(e.target.checked)}
-              />
-              Use iPhone/Mac link (for Kathy)
-            </label>
+      {sendMode === "group" ? (
+        <p className="text-sm text-violet-200 leading-relaxed">
+          Tap <strong className="text-white font-semibold">Text guests from this phone</strong> to open
+          Messages with this group filled in. Give it about{" "}
+          <strong className="text-white font-semibold">10 seconds</strong> for every contact to load,
+          adjust the message if you want, then tap Send.
+        </p>
+      ) : (
+        <div className="text-sm text-violet-200 leading-relaxed space-y-2">
+          <p>
+            Customize the message above, then tap{" "}
+            <strong className="text-white font-semibold">Send mass text</strong>. Messages opens for
+            guest 1 with that text pre-filled. Tap Send there, then switch back to Safari — the next
+            guest’s compose opens on its own with the same message.
+          </p>
+          <p className="text-xs text-violet-400 leading-relaxed">
+            iOS can’t tell when you hit Send; auto-advance runs when you return to this page in the
+            browser. Use Next or Skip if the next chat doesn’t open.
+          </p>
+          {oneByOneStarted && phones.length > 0 && (
+            <p className="text-neon-teal">
+              <strong className="text-white">
+                {oneByOneFinished
+                  ? `Finished — ${phones.length} of ${phones.length}`
+                  : `${oneByOneIndex + 1} of ${phones.length}`}
+              </strong>
+              {currentPhone && !oneByOneFinished ? (
+                <>
+                  {" "}
+                  — <span className="text-white">{labelForPhone(currentPhone)}</span>{" "}
+                  <span className="text-violet-400 text-xs">({currentPhone})</span>
+                </>
+              ) : null}
+            </p>
           )}
-        </li>
-      </ul>
+        </div>
+      )}
+
+      {(detected === "unknown" || detected === "android") && (
+        <label className="inline-flex items-center gap-2 text-xs text-violet-300">
+          <input
+            type="checkbox"
+            checked={forceIosLink || detected !== "android"}
+            onChange={(e) => setForceIosLink(e.target.checked)}
+          />
+          Use iPhone/Mac link (for Kathy’s phone)
+        </label>
+      )}
 
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="btn-green-solid disabled:opacity-50"
-          disabled={!smsUrl}
-          onClick={openMessages}
-        >
-          Text guests from this phone
-        </button>
+        {sendMode === "group" ? (
+          <button
+            type="button"
+            className="btn-green-solid disabled:opacity-50"
+            disabled={!smsUrl}
+            onClick={openGroupMessages}
+          >
+            Text guests from this phone
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="btn-green-solid disabled:opacity-50"
+              disabled={!singleSmsUrl || phones.length === 0}
+              onClick={() => openOneByOneAt(oneByOneIndex)}
+            >
+              {oneByOneStarted ? "Open Messages for this guest" : "Send mass text"}
+            </button>
+            {oneByOneStarted && (
+              <>
+                <button
+                  type="button"
+                  className="btn-pink-outline text-xs disabled:opacity-50"
+                  disabled={phones.length === 0 || atLastGuest}
+                  onClick={() => advanceOneByOne(true)}
+                >
+                  Next guest
+                </button>
+                <button
+                  type="button"
+                  className="btn-pink-outline text-xs disabled:opacity-50"
+                  disabled={phones.length === 0 || atLastGuest}
+                  onClick={skipOneByOne}
+                >
+                  Skip
+                </button>
+              </>
+            )}
+          </>
+        )}
         <button
           type="button"
           className="btn-pink-outline text-xs disabled:opacity-50"
@@ -158,18 +371,23 @@ export function SmsFromPhonePanel({
         >
           Copy numbers
         </button>
-        <button
-          type="button"
-          className="btn-pink-outline text-xs disabled:opacity-50"
-          disabled={!smsUrl}
-          onClick={() => void copy(smsUrl!, "SMS link copied — paste into Safari on Kathy’s phone")}
-        >
-          Copy SMS link
-        </button>
+        {sendMode === "group" && (
+          <button
+            type="button"
+            className="btn-pink-outline text-xs disabled:opacity-50"
+            disabled={!smsUrl}
+            onClick={() => void copy(smsUrl!, "SMS link copied — paste into Safari on Kathy’s phone")}
+          >
+            Copy SMS link
+          </button>
+        )}
       </div>
 
-      {phones.length > 0 && phones.length <= 8 && (
+      {sendMode === "group" && phones.length > 0 && phones.length <= 8 && (
         <p className="text-[10px] text-violet-400 break-all">Preview link: {smsUrl}</p>
+      )}
+      {sendMode === "one-by-one" && singleSmsUrl && phones.length <= 8 && (
+        <p className="text-[10px] text-violet-400 break-all">Preview link: {singleSmsUrl}</p>
       )}
     </section>
   );

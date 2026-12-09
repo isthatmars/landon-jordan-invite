@@ -5,11 +5,13 @@ import {
   buildGroupSmsBatches,
   buildSingleSmsUrl,
   canOpenSmsInBrowser,
+  countAddressesInSmsUrl,
   defaultPartySmsBody,
   detectSmsClientPlatform,
   formatPhonesCommaSeparated,
   formatPhonesForClipboard,
   GROUP_SMS_BATCH_SIZE,
+  groupSmsBatchesAreOnePerPerson,
   normalizePhoneForSms,
   pickPhoneRecipients,
   pickSegmentRsvps,
@@ -97,6 +99,12 @@ export function SmsFromPhonePanel({
     [phones, body, platform],
   );
   const groupNeedsBatches = groupBatches.length > 1;
+  const groupBatchesCollapsedToOne =
+    sendMode === "group" && groupSmsBatchesAreOnePerPerson(groupBatches);
+  const activeGroupBatch = groupBatches[groupBatchIndex] ?? groupBatches[0] ?? null;
+  const activeGroupBatchAddressCount = activeGroupBatch
+    ? countAddressesInSmsUrl(activeGroupBatch.url)
+    : 0;
 
   const currentPhone = phones[oneByOneIndex] ?? null;
   const singleSmsUrl = useMemo(
@@ -303,8 +311,9 @@ export function SmsFromPhonePanel({
           usually a <strong className="text-white font-semibold">big group MMS</strong> (too many
           people in one thread), a bad number mixed in, or a carrier limit — not a broken link.
           Messages often opens fine and still can’t deliver. Use{" "}
-          <strong className="text-white font-semibold">One by one</strong> below (most reliable), or
-          group mode’s smaller batches.
+          <strong className="text-white font-semibold">One at a time</strong> below (most reliable), or
+          <strong className="text-white font-semibold"> Group batches</strong> (~
+          {GROUP_SMS_BATCH_SIZE} per Messages).
         </p>
         {!canLaunchMessages && (
           <p className="mt-2 text-xs text-violet-300 leading-relaxed">
@@ -330,9 +339,9 @@ export function SmsFromPhonePanel({
             onChange={() => setSendMode("one-by-one")}
           />
           <span>
-            <strong className="text-white font-semibold">One by one (recommended)</strong> — private
-            text to each guest. Delivery usually works even when a big group thread won’t Send. After
-            each Send, return to this page and the next guest opens automatically.
+            <strong className="text-white font-semibold">One at a time</strong> —{" "}
+            <strong className="text-neon-gold font-semibold">1 person</strong> per Messages compose.
+            Auto-advance opens the next guest after you return here. Best when group Send fails.
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm text-violet-200 cursor-pointer">
@@ -344,12 +353,22 @@ export function SmsFromPhonePanel({
             onChange={() => setSendMode("group")}
           />
           <span>
-            <strong className="text-white font-semibold">Group chat</strong> — one MMS thread per
-            batch (about {GROUP_SMS_BATCH_SIZE} people max). After each Send, come back here — the
-            next batch opens automatically. If Send still fails, switch to One by one.
+            <strong className="text-white font-semibold">Group batches</strong> —{" "}
+            <strong className="text-neon-teal font-semibold">up to {GROUP_SMS_BATCH_SIZE} people</strong>{" "}
+            in one Messages thread per batch. After each Send, come back here — the next batch opens
+            automatically. Pick this if you expected ~10 guests per text, not one at a time.
           </span>
         </label>
       </fieldset>
+
+      {sendMode === "one-by-one" && phones.length > 1 && (
+        <p className="text-xs text-neon-gold leading-relaxed border border-neon-gold/30 rounded px-3 py-2">
+          You’re on <strong className="text-white">One at a time</strong> — each open adds{" "}
+          <strong className="text-white">one</strong> guest to Messages. For about{" "}
+          {GROUP_SMS_BATCH_SIZE} guests per compose, switch to{" "}
+          <strong className="text-white">Group batches</strong> above.
+        </p>
+      )}
 
       <label className="block">
         <span className="label-muted">{messageFieldLabel}</span>
@@ -413,11 +432,47 @@ export function SmsFromPhonePanel({
         </p>
       )}
 
-      {sendMode === "group" && groupNeedsBatches && (
+      {sendMode === "group" && groupBatchesCollapsedToOne && (
+        <p className="text-xs text-neon-gold leading-relaxed border border-neon-gold/30 rounded px-3 py-2">
+          Your message is so long that each link only fits <strong className="text-white">one</strong>{" "}
+          number — it will feel like one-by-one. Shorten the text above or use{" "}
+          <strong className="text-white">One at a time</strong> instead.
+        </p>
+      )}
+
+      {sendMode === "group" && groupNeedsBatches && !groupBatchesCollapsedToOne && (
         <p className="text-xs text-neon-gold leading-relaxed">
-          Split into <strong className="text-white">{groupBatches.length} batches</strong> so each
-          group is small enough for Send to succeed. After Send, come back here — the next batch
-          opens automatically.
+          Split into <strong className="text-white">{groupBatches.length} batches</strong> (about{" "}
+          {GROUP_SMS_BATCH_SIZE} numbers each). After Send, come back here — the next batch opens
+          automatically.
+        </p>
+      )}
+
+      {sendMode === "group" && activeGroupBatch && phones.length > 0 && (
+        <p className="text-sm text-neon-teal">
+          <strong className="text-white">
+            {groupBatchStarted && !groupBatchFinished
+              ? `This batch: ${activeGroupBatch.phones.length} numbers`
+              : groupNeedsBatches
+                ? `Batch 1 will open with ${groupBatches[0]!.phones.length} numbers`
+                : `This group text: ${activeGroupBatch.phones.length} numbers`}
+          </strong>
+          {groupNeedsBatches ? (
+            <span className="text-violet-300">
+              {" "}
+              ({groupBatchFinished
+                ? `${groupBatches.length} batches done`
+                : `${groupBatchIndex + 1} of ${groupBatches.length} batches`}
+              )
+            </span>
+          ) : null}
+          {canLaunchMessages && activeGroupBatchAddressCount > 0 ? (
+            <span className="block text-xs text-violet-400 mt-1">
+              Link includes {activeGroupBatchAddressCount} address
+              {activeGroupBatchAddressCount === 1 ? "" : "es"} in{" "}
+              <code className="text-neon-teal">addresses=</code>
+            </span>
+          ) : null}
         </p>
       )}
 
@@ -458,7 +513,7 @@ export function SmsFromPhonePanel({
           ) : (
             <p>
               Tap <strong className="text-white font-semibold">Open group text</strong>, wait for
-              contacts to load, then Send. If it fails, use One by one instead.
+              contacts to load, then Send. If it fails, use One at a time instead.
             </p>
           )}
         </div>
@@ -466,8 +521,9 @@ export function SmsFromPhonePanel({
         <div className="text-sm text-violet-200 leading-relaxed space-y-2">
           <p>
             Edit the message above, then tap{" "}
-            <strong className="text-white font-semibold">Start one-by-one texts</strong>. Messages
-            opens for guest 1 — tap Send there, then return to this page for guest 2 (same message).
+            <strong className="text-white font-semibold">Start one-at-a-time texts</strong>. Messages
+            opens for <strong className="text-white">guest 1 only</strong> — tap Send, then return for
+            guest 2 (same message).
           </p>
           <p className="text-xs text-violet-400 leading-relaxed">
             Auto-advance runs when you return to this tab. Use Next or Skip if the next chat doesn’t
@@ -564,7 +620,7 @@ export function SmsFromPhonePanel({
                 disabled={!singleSmsUrl || phones.length === 0}
                 onClick={() => openOneByOneAt(oneByOneIndex)}
               >
-                {oneByOneStarted ? "Open Messages for this guest" : "Start one-by-one texts"}
+                {oneByOneStarted ? "Open Messages (1 guest)" : "Start one-at-a-time (1 guest each)"}
               </button>
             ) : (
               <button

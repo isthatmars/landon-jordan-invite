@@ -183,6 +183,33 @@ export function formatPhonesCommaSeparated(phones: string[]): string {
 
 export type GroupSmsBatch = { phones: string[]; url: string };
 
+/** Count recipients encoded in a group or single `sms:` deep link (for admin confirmation). */
+export function countAddressesInSmsUrl(url: string): number {
+  const trimmed = url.trim();
+  if (!trimmed) return 0;
+
+  const openIdx = trimmed.indexOf("open?addresses=");
+  if (openIdx !== -1) {
+    const rest = trimmed.slice(openIdx + "open?addresses=".length);
+    const addresses = rest.split(";")[0] ?? "";
+    if (!addresses) return 0;
+    return addresses.split(",").filter(Boolean).length;
+  }
+
+  if (trimmed.startsWith("sms:")) {
+    const path = trimmed.slice(4).split("?")[0] ?? "";
+    if (path.includes(",")) return path.split(",").filter(Boolean).length;
+    return path ? 1 : 0;
+  }
+
+  return 0;
+}
+
+/** True when every batch is a single guest — usually a too-long message or wrong send mode. */
+export function groupSmsBatchesAreOnePerPerson(batches: GroupSmsBatch[]): boolean {
+  return batches.length > 1 && batches.every((b) => b.phones.length === 1);
+}
+
 /**
  * Split recipients into one or more group `sms:` links that stay under length limits.
  * Shrinks batch size until each URL fits, then advances by that batch.

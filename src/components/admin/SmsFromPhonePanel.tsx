@@ -7,6 +7,7 @@ import {
   canOpenSmsInBrowser,
   defaultPartySmsBody,
   detectSmsClientPlatform,
+  formatPhonesCommaSeparated,
   formatPhonesForClipboard,
   GROUP_SMS_BATCH_SIZE,
   normalizePhoneForSms,
@@ -218,6 +219,14 @@ export function SmsFromPhonePanel({
 
   const atLastGuest = phones.length > 0 && oneByOneIndex >= phones.length - 1;
 
+  const previewLines = useMemo(() => {
+    const max = 6;
+    return phones.slice(0, max).map((phone) => ({
+      phone,
+      label: labelForPhone(phone),
+    }));
+  }, [phones, labelForPhone]);
+
   const messageFieldLabel =
     sendMode === "one-by-one"
       ? "Message for every guest (edit here first — same text in each chat)"
@@ -321,6 +330,26 @@ export function SmsFromPhonePanel({
           ? ` (${recipients.length} RSVPs — duplicates merged)`
           : ""}
       </p>
+      {phones.length === 0 && (
+        <p className="text-sm text-neon-gold leading-relaxed">
+          No usable numbers here. Try{" "}
+          <strong className="text-white font-semibold">Everyone with a phone on file</strong>, or
+          confirm phones on the RSVP tab.
+        </p>
+      )}
+      {phones.length > 0 && (
+        <ul className="text-xs text-violet-300 space-y-1 font-mono">
+          {previewLines.map(({ phone, label }) => (
+            <li key={phone}>
+              <span className="text-violet-200">{label}</span>{" "}
+              <span className="text-neon-teal">{phone}</span>
+            </li>
+          ))}
+          {phones.length > previewLines.length && (
+            <li className="text-violet-400">…and {phones.length - previewLines.length} more</li>
+          )}
+        </ul>
+      )}
       {missingPhoneCount > 0 && (
         <p className="text-xs text-violet-400 leading-relaxed">
           {missingPhoneCount} RSVPs in this audience have no usable phone number — they’re not included.
@@ -397,36 +426,65 @@ export function SmsFromPhonePanel({
           groupBatches.length <= 1 ? (
             <button
               type="button"
-              className="btn-green-solid disabled:opacity-50"
+              className={canLaunchMessages ? "btn-green-solid disabled:opacity-50" : "btn-pink-outline"}
               disabled={groupBatches.length === 0}
-              onClick={() => openGroupMessages(groupBatches[0]?.url ?? "")}
+              onClick={() => {
+                const url = groupBatches[0]?.url ?? "";
+                if (!url) return;
+                if (canLaunchMessages) openGroupMessages(url);
+                else void copy(url, "SMS link copied — paste into Safari on Kathy’s iPhone");
+              }}
             >
-              Open group text
+              {canLaunchMessages ? "Open group text" : "Copy group SMS link"}
             </button>
           ) : (
             groupBatches.map((batch, i) => (
               <button
                 key={`batch-${i}-${batch.phones.length}`}
                 type="button"
-                className="btn-green-solid disabled:opacity-50 text-sm"
+                className={
+                  canLaunchMessages ? "btn-green-solid disabled:opacity-50 text-sm" : "btn-pink-outline text-xs"
+                }
                 disabled={!batch.url}
-                onClick={() => openGroupMessages(batch.url)}
+                onClick={() => {
+                  if (canLaunchMessages) openGroupMessages(batch.url);
+                  else
+                    void copy(
+                      batch.url,
+                      `Batch ${i + 1}/${groupBatches.length} link copied — open on Kathy’s iPhone`,
+                    );
+                }}
               >
-                Open batch {i + 1} of {groupBatches.length} ({batch.phones.length} guests)
+                {canLaunchMessages
+                  ? `Open batch ${i + 1} of ${groupBatches.length} (${batch.phones.length} guests)`
+                  : `Copy batch ${i + 1}/${groupBatches.length} link`}
               </button>
             ))
           )
         ) : (
           <>
-            <button
-              type="button"
-              className="btn-green-solid disabled:opacity-50"
-              disabled={!singleSmsUrl || phones.length === 0}
-              onClick={() => openOneByOneAt(oneByOneIndex)}
-            >
-              {oneByOneStarted ? "Open Messages for this guest" : "Start one-by-one texts"}
-            </button>
-            {oneByOneStarted && (
+            {canLaunchMessages ? (
+              <button
+                type="button"
+                className="btn-green-solid disabled:opacity-50"
+                disabled={!singleSmsUrl || phones.length === 0}
+                onClick={() => openOneByOneAt(oneByOneIndex)}
+              >
+                {oneByOneStarted ? "Open Messages for this guest" : "Start one-by-one texts"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-green-solid disabled:opacity-50"
+                disabled={!singleSmsUrl || phones.length === 0}
+                onClick={() =>
+                  void copy(singleSmsUrl!, "Guest 1 SMS link copied — paste into Safari on Kathy’s iPhone")
+                }
+              >
+                Copy link for guest 1
+              </button>
+            )}
+            {oneByOneStarted && canLaunchMessages && (
               <>
                 <button
                   type="button"
@@ -452,9 +510,22 @@ export function SmsFromPhonePanel({
           type="button"
           className="btn-pink-outline text-xs disabled:opacity-50"
           disabled={phones.length === 0}
-          onClick={() => void copy(formatPhonesForClipboard(phones), "Phone numbers copied")}
+          onClick={() => void copy(formatPhonesForClipboard(phones), "Phone numbers copied (one per line)")}
         >
           Copy numbers
+        </button>
+        <button
+          type="button"
+          className="btn-pink-outline text-xs disabled:opacity-50"
+          disabled={phones.length === 0}
+          onClick={() =>
+            void copy(
+              formatPhonesCommaSeparated(phones),
+              "Comma-separated numbers copied — paste into Messages “To”",
+            )
+          }
+        >
+          Copy comma-separated
         </button>
         {sendMode === "group" && groupBatches[0]?.url && (
           <button

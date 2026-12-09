@@ -22,6 +22,7 @@ import type {
   Track,
   VideoItem,
 } from "@/lib/types";
+import { RsvpCsvExport } from "./RsvpCsvExport";
 import { SmsFromPhonePanel } from "./SmsFromPhonePanel";
 
 type Tab = "rsvps" | "photos" | "content" | "tracks" | "videos" | "email" | "reminders";
@@ -652,6 +653,7 @@ export function AdminApp() {
 
       {tab === "rsvps" && (
         <section className="admin-panel p-5 overflow-x-auto">
+          <RsvpCsvExport />
           <h2 className="text-lg font-bold mb-2 tracking-wide">Who’s coming</h2>
           <p className="mb-4 text-sm text-violet-100">
             Door-list headcount:{" "}

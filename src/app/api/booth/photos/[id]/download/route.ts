@@ -10,7 +10,8 @@ import { getObject, parseStoredRef } from "@/lib/booth/storage";
 /**
  * Guest downloads require a verified booth session (email OTP).
  * Anonymous draft ownership alone is not enough — verify first, then download.
- * After verify, anon drafts in this browser are claimed to the guest (same as gallery save).
+ * After verify, anon drafts in this browser are claimed to the guest.
+ * Gallery save no longer requires OTP (see submit route); download still does.
  * Admins and publicly approved gallery photos remain accessible without guest OTP.
  */
 export async function GET(

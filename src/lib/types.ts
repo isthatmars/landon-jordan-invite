@@ -127,6 +127,7 @@ export interface ReminderLog {
     | "party_tomorrow"
     | "party_today"
     | "thank_you"
+    | "booth_reminder"
     | "signup_confirm"
     | "signup_declined"
     | "owner_alert";
@@ -154,6 +155,7 @@ export type EmailTemplateId =
   | "party_tomorrow"
   | "party_today"
   | "thank_you"
+  | "booth_reminder"
   | "owner_alert"
   | "abandoned_digest";
 

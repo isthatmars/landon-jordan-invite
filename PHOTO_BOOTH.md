@@ -154,4 +154,4 @@ Local-only: `PORT=4174` (dev server), `BOOTH_MOCK_AI`, `BOOTH_DEV_OTP`, `BOOTH_E
 
 entry (two-column panel + sample Polaroid) → upload → confirm → generate (printing camera, IP-capped) → **auto-submit to Party Gallery** → submitted confirmation (download still gated by verify) / my photos
 
-Throwbacks auto-submit the same way after continue. Ready step only appears if auto-save fails (manual “Add to Party Gallery”, still no OTP). Download / “See my photos” still require verify.
+Throwbacks auto-submit the same way after continue. **Upload 80’s photo** accepts **multiple files** (up to 12); each is sanitized, gallery-submitted, and the confirmation shows e.g. “3 photos added”. AI “Upload current photo” stays single-file (one source for the transform). Ready step only appears if auto-save fails (manual “Add to Party Gallery”, still no OTP). Download / “See my photos” still require verify.

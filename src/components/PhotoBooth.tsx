@@ -64,6 +64,9 @@ const STEPS_AI = ["Choose", "Upload", "Confirm", "Generate", "Preview", "Complet
 const CONSENT =
   "I understand my photo may be reviewed before appearing in the party gallery/slideshow. Unpublished booth drafts (including AI originals and results) are kept up to 24 hours, then deleted automatically. I confirm I have the right to upload this photo.";
 
+/** Soft cap so one throwback batch can't overwhelm temp storage / gallery moderation. */
+const THROWBACK_MAX_FILES = 12;
+
 /** Soft ceiling while waiting on OpenAI (~15–45s). Never hits finalize % until the request returns. */
 const PROGRESS_START = 10;
 const PROGRESS_SOFT_CAP = 90;
@@ -101,9 +104,16 @@ export function PhotoBooth() {
   const [devCode, setDevCode] = useState<string | null>(null);
 
   const [uploadId, setUploadId] = useState<string | null>(null);
+  const [uploadIds, setUploadIds] = useState<string[]>([]);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const localPreviewRef = useRef<string | null>(null);
+  const localPreviewsRef = useRef<string[]>([]);
   const [consent, setConsent] = useState(false);
+  const [galleryAddedCount, setGalleryAddedCount] = useState(0);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(
+    null,
+  );
   const [progress, setProgress] = useState(12);
   const [flash, setFlash] = useState(false);
   const [propFlash, setPropFlash] = useState(false);
@@ -120,6 +130,7 @@ export function PhotoBooth() {
   >(null);
   const pendingDownloadId = useRef<string | null>(null);
   const pendingFile = useRef<File | null>(null);
+  const pendingFiles = useRef<File[] | null>(null);
   const propFlashTimer = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const progressStartedAtRef = useRef(0);
@@ -314,6 +325,8 @@ export function PhotoBooth() {
         URL.revokeObjectURL(localPreviewRef.current);
         localPreviewRef.current = null;
       }
+      for (const url of localPreviewsRef.current) URL.revokeObjectURL(url);
+      localPreviewsRef.current = [];
     };
   }, []);
 
@@ -322,15 +335,29 @@ export function PhotoBooth() {
       URL.revokeObjectURL(localPreviewRef.current);
       localPreviewRef.current = null;
     }
+    for (const url of localPreviewsRef.current) URL.revokeObjectURL(url);
+    localPreviewsRef.current = [];
+    setPreviewUrls([]);
   };
 
   const setPreviewFromFile = (file: File) => {
     clearLocalPreview();
     const localUrl = URL.createObjectURL(file);
     localPreviewRef.current = localUrl;
+    localPreviewsRef.current = [localUrl];
     // Local blob so confirm always shows the selected photo even if the
     // authenticated /api/booth/file preview fails to load.
     setPreviewUrl(localUrl);
+    setPreviewUrls([localUrl]);
+  };
+
+  const setPreviewsFromFiles = (files: File[]) => {
+    clearLocalPreview();
+    const urls = files.map((file) => URL.createObjectURL(file));
+    localPreviewsRef.current = urls;
+    localPreviewRef.current = urls[0] || null;
+    setPreviewUrl(urls[0] || null);
+    setPreviewUrls(urls);
   };
 
   const stepIndex = useMemo(() => {
@@ -467,34 +494,64 @@ export function PhotoBooth() {
     }, 420);
   };
 
-  const onFile = async (file: File | null, purposeOverride?: "ai" | "throwback") => {
-    if (!file) return;
+  const uploadOneTemp = async (file: File, purpose: "ai" | "throwback") => {
+    const fd = new FormData();
+    fd.set("file", file);
+    fd.set("purpose", purpose === "throwback" ? "throwback" : "ai_source");
+    const res = await fetch("/api/booth/upload", { method: "POST", body: fd });
+    const data = await readBoothJson<{ error?: string; uploadId?: string; previewUrl?: string }>(
+      res,
+    );
+    if (!res.ok) {
+      throw new Error(
+        guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.uploadFailed),
+      );
+    }
+    if (!data.uploadId) {
+      throw new Error(BOOTH_GUEST_MESSAGES.uploadFailed);
+    }
+    return data.uploadId;
+  };
+
+  const onFiles = async (
+    files: FileList | File[] | null,
+    purposeOverride?: "ai" | "throwback",
+  ) => {
+    const list = files ? Array.from(files).filter(Boolean) : [];
+    if (list.length === 0) return;
     const purpose = purposeOverride ?? (mode === "throwback" ? "throwback" : "ai");
     if (purposeOverride) setMode(purposeOverride);
+
+    // AI transform stays single-source; throwback can batch into the gallery.
+    const selected =
+      purpose === "throwback" ? list.slice(0, THROWBACK_MAX_FILES) : list.slice(0, 1);
+    if (purpose === "throwback" && list.length > THROWBACK_MAX_FILES) {
+      setError(`You can add up to ${THROWBACK_MAX_FILES} photos at once.`);
+    } else {
+      setError("");
+    }
+
     setBusy(true);
-    setError("");
-    // Show the selected file immediately on confirm (don't wait on storage preview).
-    setPreviewFromFile(file);
+    setGalleryAddedCount(0);
+    setBatchProgress(null);
+    if (selected.length === 1) setPreviewFromFile(selected[0]);
+    else setPreviewsFromFiles(selected);
+
     try {
-      const fd = new FormData();
-      fd.set("file", file);
-      fd.set("purpose", purpose === "throwback" ? "throwback" : "ai_source");
-      const res = await fetch("/api/booth/upload", { method: "POST", body: fd });
-      const data = await readBoothJson<{ error?: string; uploadId?: string; previewUrl?: string }>(res);
-      if (!res.ok) {
-        throw new Error(
-          guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.uploadFailed),
-        );
+      const ids: string[] = [];
+      for (const file of selected) {
+        ids.push(await uploadOneTemp(file, purpose));
       }
-      if (!data.uploadId || !data.previewUrl) {
-        throw new Error(BOOTH_GUEST_MESSAGES.uploadFailed);
-      }
-      setUploadId(data.uploadId);
+      if (ids.length === 0) throw new Error(BOOTH_GUEST_MESSAGES.uploadFailed);
+      setUploadIds(ids);
+      setUploadId(ids[0]);
       setConsent(false);
       setStep("confirm");
     } catch (err) {
       clearLocalPreview();
       setPreviewUrl(null);
+      setUploadIds([]);
+      setUploadId(null);
       setError(
         guestVisibleBoothError(
           err instanceof Error ? err.message : "",
@@ -506,11 +563,19 @@ export function PhotoBooth() {
     }
   };
 
+  /** @deprecated Prefer onFiles — kept for single-file call sites / auth queue. */
+  const onFile = async (file: File | null, purposeOverride?: "ai" | "throwback") => {
+    if (!file) return;
+    await onFiles([file], purposeOverride);
+  };
+
   const afterAuth = async () => {
     const next = pendingAction.current || "ai";
     pendingAction.current = null;
     const queued = pendingFile.current;
     pendingFile.current = null;
+    const queuedMany = pendingFiles.current;
+    pendingFiles.current = null;
     if (next === "download") {
       const id = pendingDownloadId.current || resultId;
       pendingDownloadId.current = null;
@@ -528,7 +593,8 @@ export function PhotoBooth() {
     }
     if (next === "throwback") {
       setMode("throwback");
-      if (queued) await onFile(queued, "throwback");
+      if (queuedMany?.length) await onFiles(queuedMany, "throwback");
+      else if (queued) await onFile(queued, "throwback");
       else setStep("upload");
       return;
     }
@@ -605,10 +671,139 @@ export function PhotoBooth() {
     }
   };
 
-  const runGenerate = async () => {
-    if (!uploadId || !consent) return;
+  const submitPhotoId = async (photoId: string) => {
+    const res = await fetch(`/api/booth/photos/${photoId}/submit`, { method: "POST" });
+    const data = await readBoothJson<{
+      error?: string;
+      message?: string;
+      ok?: boolean;
+    }>(res);
+    if (!res.ok) {
+      throw new Error(
+        guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.saveFailed),
+      );
+    }
+    return true;
+  };
+
+  /** Already-80s path: create throwback + gallery-submit for each temp upload (no OTP). */
+  const runThrowbackBatch = async (ids: string[]) => {
     setBusy(true);
     setError("");
+    setGalleryAddedCount(0);
+    setBatchProgress({ done: 0, total: ids.length });
+    setStep("generate");
+    setPolaroidPhase("idle");
+    setFlash(false);
+    setResultUrl(null);
+    setResultId(null);
+    clearProgressTicker();
+    setProgressBoth(ids.length === 1 ? PROGRESS_START : 8);
+
+    let added = 0;
+    let lastId: string | null = null;
+    let lastUrl: string | null = null;
+    const failures: string[] = [];
+
+    try {
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        setBatchProgress({ done: i, total: ids.length });
+        setProgressBoth(Math.round(((i + 0.35) / ids.length) * 100));
+        const res = await fetch("/api/booth/throwback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uploadId: id, consent: true }),
+        });
+        const data = await readBoothJson<{
+          error?: string;
+          photoId?: string;
+          rawUrl?: string;
+          brandedUrl?: string;
+          draftExpiresAt?: string;
+        }>(res);
+        if (!res.ok || !data.photoId) {
+          failures.push(
+            guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.uploadFailed),
+          );
+          continue;
+        }
+        try {
+          await submitPhotoId(data.photoId);
+          added += 1;
+          lastId = data.photoId;
+          lastUrl = data.rawUrl || data.brandedUrl || null;
+          if (data.draftExpiresAt) setDraftExpiresAt(data.draftExpiresAt);
+        } catch (err) {
+          failures.push(
+            guestVisibleBoothError(
+              err instanceof Error ? err.message : "",
+              BOOTH_GUEST_MESSAGES.saveFailed,
+            ),
+          );
+        }
+        setBatchProgress({ done: i + 1, total: ids.length });
+        setProgressBoth(Math.round(((i + 1) / ids.length) * 100));
+      }
+
+      setGalleryAddedCount(added);
+      setResultId(lastId);
+      setResultUrl(lastUrl);
+      clearBoothFlowSnapshot();
+      const session = await refreshSession();
+      setUploadIds([]);
+      setUploadId(null);
+
+      if (added === 0) {
+        setPolaroidPhase("idle");
+        setError(
+          failures[0] ||
+            "We couldn't add those photos. Please try again.",
+        );
+        setStep("confirm");
+        return;
+      }
+
+      setPolaroidPhase("ready");
+      setStep("submitted");
+      if (failures.length > 0) {
+        setError(
+          `${added} photo${added === 1 ? "" : "s"} added · ${failures.length} couldn't be added.`,
+        );
+      } else {
+        setError("");
+      }
+      offerRsvpHandoff((session.guest as Guest | null) || guest, { forcePopup: true });
+    } catch (err) {
+      setPolaroidPhase("idle");
+      setError(
+        guestVisibleBoothError(
+          err instanceof Error ? err.message : "",
+          BOOTH_GUEST_MESSAGES.generic,
+        ),
+      );
+      setStep("confirm");
+    } finally {
+      setBusy(false);
+      setBatchProgress(null);
+    }
+  };
+
+  const runGenerate = async () => {
+    const ids = uploadIds.length > 0 ? uploadIds : uploadId ? [uploadId] : [];
+    if (ids.length === 0 || !consent) return;
+
+    // Multi (or single) already-80s → batch gallery add, no AI / no OTP.
+    if (mode === "throwback") {
+      await runThrowbackBatch(ids);
+      return;
+    }
+
+    const singleId = ids[0];
+    setBusy(true);
+    setError("");
+    setGalleryAddedCount(0);
+    setBatchProgress(null);
     setStep("generate");
     setPolaroidPhase("idle");
     setFlash(false);
@@ -626,11 +821,10 @@ export function PhotoBooth() {
     });
 
     try {
-      const endpoint = mode === "throwback" ? "/api/booth/throwback" : "/api/booth/generate";
-      const res = await fetch(endpoint, {
+      const res = await fetch("/api/booth/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uploadId, consent: true }),
+        body: JSON.stringify({ uploadId: singleId, consent: true }),
       });
       const data = await readBoothJson<{
         error?: string;
@@ -644,12 +838,7 @@ export function PhotoBooth() {
         clearProgressTicker();
         setPolaroidPhase("idle");
         setError(
-          guestVisibleBoothError(
-            data.error,
-            mode === "throwback"
-              ? BOOTH_GUEST_MESSAGES.generic
-              : BOOTH_GUEST_MESSAGES.generateFailed,
-          ),
+          guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.generateFailed),
         );
         if (data.rate) setRate(data.rate);
         setStep("confirm");
@@ -675,12 +864,13 @@ export function PhotoBooth() {
           step: "ready",
           resultId: nextId,
           resultUrl: nextUrl,
-          uploadId,
+          uploadId: singleId,
           draftExpiresAt: nextExpires,
         });
       }
       // Auto-add to Party Gallery — no email verify gate.
       const saved = await submitToGallery({ photoId: nextId, quietBusy: true });
+      if (saved) setGalleryAddedCount(1);
       if (!saved) {
         setStep("ready");
       }
@@ -723,6 +913,7 @@ export function PhotoBooth() {
       }
       clearBoothFlowSnapshot();
       const session = await refreshSession();
+      setGalleryAddedCount(1);
       setStep("submitted");
       persistDraftFlow("submitted");
       offerRsvpHandoff((session.guest as Guest | null) || guest, { forcePopup: true });
@@ -749,9 +940,12 @@ export function PhotoBooth() {
 
   const resetCreate = () => {
     setUploadId(null);
+    setUploadIds([]);
     clearLocalPreview();
     setPreviewUrl(null);
     setConsent(false);
+    setGalleryAddedCount(0);
+    setBatchProgress(null);
     setPolaroidPhase("idle");
     clearProgressTicker();
     setProgressBoth(12);
@@ -759,6 +953,9 @@ export function PhotoBooth() {
     setMode("ai");
     setStep("upload");
   };
+
+  const throwbackCount = uploadIds.length > 0 ? uploadIds.length : uploadId ? 1 : 0;
+  const isThrowbackBatch = mode === "throwback" && throwbackCount > 1;
 
   const welcomeName = firstNameOf(guest);
 
@@ -932,7 +1129,9 @@ export function PhotoBooth() {
                   >
                     Upload 80&apos;s photo
                   </button>
-                  <p className="booth-entry-choice-hint">Skip the AI — send an already-80s shot to the gallery.</p>
+                  <p className="booth-entry-choice-hint">
+                    Skip the AI — send one or more already-80s shots to the gallery.
+                  </p>
                 </div>
                 {resultId && resultUrl ? (
                   <div className="booth-entry-resume">
@@ -1061,7 +1260,7 @@ export function PhotoBooth() {
               </h3>
               <p className="booth-subcopy">
                 {mode === "throwback"
-                  ? "Drop in a photo that's already 80s — we'll add it to the party slideshow."
+                  ? "Drop in one or more photos that are already 80s — we'll add them straight to the party slideshow."
                   : "Drop in a current photo — we'll transform it into a late-80s / early-90s film snapshot."}
               </p>
               <div
@@ -1074,13 +1273,19 @@ export function PhotoBooth() {
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragOver(false);
-                  void onFile(e.dataTransfer.files?.[0] || null);
+                  const dropped = e.dataTransfer.files;
+                  if (mode === "throwback") void onFiles(dropped);
+                  else void onFile(dropped?.[0] || null);
                 }}
               >
                 <span className="booth-drop-icon" aria-hidden>
                   ☁
                 </span>
-                <p className="font-nav tracking-[0.12em] text-sm">DRAG &amp; DROP YOUR PHOTO HERE</p>
+                <p className="font-nav tracking-[0.12em] text-sm">
+                  {mode === "throwback"
+                    ? "DRAG & DROP YOUR PHOTOS HERE"
+                    : "DRAG & DROP YOUR PHOTO HERE"}
+                </p>
               </div>
               <div className="booth-or" aria-hidden>
                 <span />
@@ -1093,15 +1298,29 @@ export function PhotoBooth() {
                 disabled={busy}
                 onClick={() => fileRef.current?.click()}
               >
-                {busy ? "Uploading…" : "Upload photo"}
+                {busy
+                  ? "Uploading…"
+                  : mode === "throwback"
+                    ? "Upload photos"
+                    : "Upload photo"}
               </button>
-              <p className="booth-file-specs">JPG, PNG, or HEIC • Up to 10MB</p>
+              <p className="booth-file-specs">
+                {mode === "throwback"
+                  ? `JPG, PNG, or HEIC • Up to 10MB each • Select up to ${THROWBACK_MAX_FILES}`
+                  : "JPG, PNG, or HEIC • Up to 10MB"}
+              </p>
               <input
                 ref={fileRef}
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                multiple={mode === "throwback"}
                 className="hidden"
-                onChange={(e) => void onFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  const picked = e.target.files;
+                  if (mode === "throwback") void onFiles(picked);
+                  else void onFile(picked?.[0] || null);
+                  e.target.value = "";
+                }}
               />
               <div className="booth-actions-row">
                 <button type="button" className="booth-btn booth-btn-outline" onClick={() => setStep("entry")}>
@@ -1114,36 +1333,58 @@ export function PhotoBooth() {
           {!loading && step === "confirm" ? (
             <div className="booth-confirm">
               <div className="booth-confirm-preview">
-                <div className="booth-preview-frame">
-                  {previewUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={previewUrl}
-                      alt="Selected photo"
-                      onError={(e) => {
-                        const img = e.currentTarget;
-                        if (img.dataset.failed === "1") return;
-                        img.dataset.failed = "1";
-                        img.removeAttribute("src");
-                        img.alt = "Selected photo unavailable";
-                      }}
-                    />
-                  ) : (
-                    <div className="booth-preview-missing" aria-hidden>
-                      No preview
+                {isThrowbackBatch ? (
+                  <>
+                    <div className="booth-preview-grid" role="list" aria-label="Selected photos">
+                      {previewUrls.map((url, i) => (
+                        <div key={`${url}-${i}`} className="booth-preview-frame booth-preview-thumb" role="listitem">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={url} alt={`Selected photo ${i + 1}`} />
+                        </div>
+                      ))}
                     </div>
-                  )}
-                  <span className="booth-check" aria-hidden>
-                    ✓
-                  </span>
-                </div>
-                <p className="font-nav text-xs tracking-[0.14em] text-white/50">Selected photo</p>
+                    <p className="font-nav text-xs tracking-[0.14em] text-white/50">
+                      {throwbackCount} photos selected
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="booth-preview-frame">
+                      {previewUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={previewUrl}
+                          alt="Selected photo"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (img.dataset.failed === "1") return;
+                            img.dataset.failed = "1";
+                            img.removeAttribute("src");
+                            img.alt = "Selected photo unavailable";
+                          }}
+                        />
+                      ) : (
+                        <div className="booth-preview-missing" aria-hidden>
+                          No preview
+                        </div>
+                      )}
+                      <span className="booth-check" aria-hidden>
+                        ✓
+                      </span>
+                    </div>
+                    <p className="font-nav text-xs tracking-[0.14em] text-white/50">Selected photo</p>
+                  </>
+                )}
               </div>
               <div className="booth-confirm-copy">
-                <h3 className="booth-panel-title">Your Photo</h3>
+                <h3 className="booth-panel-title">
+                  {isThrowbackBatch ? "Your Photos" : "Your Photo"}
+                </h3>
                 <p className="mt-2 text-sm text-white/75">
                   {mode === "throwback"
-                    ? "We'll add this straight to the Party Gallery after you continue — no email code needed."
+                    ? isThrowbackBatch
+                      ? `We'll add all ${throwbackCount} photos straight to the Party Gallery after you continue — no email code needed.`
+                      : "We'll add this straight to the Party Gallery after you continue — no email code needed."
                     : "This is the photo you selected. Ready to print it as a late-80s / early-90s film snapshot? We'll add the result to the Party Gallery automatically."}
                 </p>
                 {!aiConfigured && mode === "ai" ? (
@@ -1178,19 +1419,24 @@ export function PhotoBooth() {
                     }
                     onClick={() => void runGenerate()}
                   >
-                    {mode === "throwback" ? "Continue with throwback →" : "Create my 80s photo →"}
+                    {mode === "throwback"
+                      ? isThrowbackBatch
+                        ? `Add ${throwbackCount} photos to gallery →`
+                        : "Continue with throwback →"
+                      : "Create my 80s photo →"}
                   </button>
                   <button
                     type="button"
                     className="booth-btn booth-btn-outline"
                     onClick={() => {
                       setUploadId(null);
+                      setUploadIds([]);
                       clearLocalPreview();
                       setPreviewUrl(null);
                       setStep("upload");
                     }}
                   >
-                    Choose a different photo
+                    {isThrowbackBatch ? "Choose different photos" : "Choose a different photo"}
                   </button>
                   {resultId && resultUrl ? (
                     <button
@@ -1244,28 +1490,56 @@ export function PhotoBooth() {
                 <div className="booth-status-icon" aria-hidden>
                   ⎙
                 </div>
-                <h3 className="booth-panel-title">Printing your photo...</h3>
+                <h3 className="booth-panel-title">
+                  {mode === "throwback"
+                    ? batchProgress && batchProgress.total > 1
+                      ? "Adding your photos..."
+                      : "Adding your photo..."
+                    : "Printing your photo..."}
+                </h3>
                 <div className="booth-progress" aria-hidden>
                   <span style={{ width: `${progress}%` }} />
                 </div>
-                <p className="booth-rate">CREATING YOUR 80&apos;S TRANSFORM</p>
-                <ul className="booth-checklist">
-                  <li>
-                    <span className="dot is-done" /> Photo Uploaded
-                  </li>
-                  <li>
-                    <span className={`dot${progress < 90 ? " is-active" : " is-done"}`} /> Applying
-                    80s Style
-                  </li>
-                  <li>
-                    <span
-                      className={`dot${
-                        progress >= 100 ? " is-done" : progress >= 90 ? " is-active" : ""
-                      }`}
-                    />{" "}
-                    Finalizing Your Photo
-                  </li>
-                </ul>
+                <p className="booth-rate">
+                  {mode === "throwback"
+                    ? batchProgress
+                      ? `ADDING ${batchProgress.done} OF ${batchProgress.total} TO THE PARTY GALLERY`
+                      : "ADDING TO THE PARTY GALLERY"
+                    : "CREATING YOUR 80'S TRANSFORM"}
+                </p>
+                {mode === "throwback" ? (
+                  <ul className="booth-checklist">
+                    <li>
+                      <span className="dot is-done" /> Photos uploaded
+                    </li>
+                    <li>
+                      <span
+                        className={`dot${
+                          progress >= 100 ? " is-done" : " is-active"
+                        }`}
+                      />{" "}
+                      Saving to Party Gallery
+                    </li>
+                  </ul>
+                ) : (
+                  <ul className="booth-checklist">
+                    <li>
+                      <span className="dot is-done" /> Photo Uploaded
+                    </li>
+                    <li>
+                      <span className={`dot${progress < 90 ? " is-active" : " is-done"}`} /> Applying
+                      80s Style
+                    </li>
+                    <li>
+                      <span
+                        className={`dot${
+                          progress >= 100 ? " is-done" : progress >= 90 ? " is-active" : ""
+                        }`}
+                      />{" "}
+                      Finalizing Your Photo
+                    </li>
+                  </ul>
+                )}
               </div>
             </div>
           ) : null}
@@ -1361,10 +1635,24 @@ export function PhotoBooth() {
                 <div className="booth-status-icon is-ok" aria-hidden>
                   ✓
                 </div>
-                <h3 className="booth-panel-title">Added to the Party Gallery!</h3>
+                <h3 className="booth-panel-title">
+                  {galleryAddedCount > 1
+                    ? `${galleryAddedCount} photos added`
+                    : "Added to the Party Gallery!"}
+                </h3>
                 <p className="mt-3 text-sm leading-relaxed text-white/75" data-booth-save="confirmed">
-                  You&apos;re in — no verify code needed. Your photo is queued for a quick host check,
-                  then it joins the event slideshow and Party Gallery.
+                  {galleryAddedCount > 1 ? (
+                    <>
+                      You&apos;re in — no verify code needed. All {galleryAddedCount} photos are
+                      queued for a quick host check, then they join the event slideshow and Party
+                      Gallery.
+                    </>
+                  ) : (
+                    <>
+                      You&apos;re in — no verify code needed. Your photo is queued for a quick host
+                      check, then it joins the event slideshow and Party Gallery.
+                    </>
+                  )}
                 </p>
                 <p className="booth-download-note" data-download-type="raw">
                   Download is the raw 80s photo only — no Polaroid frame or logo.

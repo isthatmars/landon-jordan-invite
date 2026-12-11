@@ -79,15 +79,15 @@ Create a key in [Google AI Studio](https://aistudio.google.com/apikey). Used whe
 Guests never see env-var names; the confirm step shows a friendly unavailable message and disables
 **Create** when no provider is configured. Dev builds may show a short setup hint.
 
-## 4. Guest identity (verify for download + gallery)
+## 4. Guest identity (gallery auto-save; verify for download / library)
 
 - Guests can **enter, upload, generate AI photos, and preview Polaroids without email**.
 - Generation is rate-limited to **5 AI photos per rolling hour** by hashed client IP (and by verified guest email when known). Enforced in `POST /api/booth/generate` via `getRateLimitStatus` + `booth_rate_events` (same path for OpenAI / OpenArt / Gemini).
-- Email OTP / magic link → httpOnly `lj_booth_session` cookie is required to:
+- **Party Gallery save is automatic** after AI generate or throwback continue — no 6-digit / email verify gate. `POST /api/booth/photos/:id/submit` accepts the browser’s anon draft cookie (or a verified session that owns/claims the draft) and marks the photo `pending`.
+- Email OTP / magic link → httpOnly `lj_booth_session` cookie is still required to:
   - **Download** the current result (or any private library photo)
-  - **Add to Party Gallery** / permanent library association
   - **See my photos**
-- After verify, the session cookie stays for subsequent downloads in-session. Anon drafts are claimed to the verified email on first download or gallery save.
+- After verify, the session cookie stays for subsequent downloads in-session. Anon drafts are claimed to the verified email on download (or on gallery save if they already verified).
 - Anonymous drafts use httpOnly `lj_booth_anon` and a synthetic `anon.*.@booth.local` owner until claimed
 - Match existing RSVPs by normalized email; Photo Booth never auto-marks attending
 - localStorage email alone is never identity
@@ -152,6 +152,6 @@ Local-only: `PORT=4174` (dev server), `BOOTH_MOCK_AI`, `BOOTH_DEV_OTP`, `BOOTH_E
 
 ## Flow
 
-entry (two-column panel + sample Polaroid) → upload → confirm → generate (printing camera, IP-capped) → ready → **verify to download or save** → submitted / my photos
+entry (two-column panel + sample Polaroid) → upload → confirm → generate (printing camera, IP-capped) → **auto-submit to Party Gallery** → submitted confirmation (download still gated by verify) / my photos
 
-Throwbacks follow the same private-until-save rule (no auto-pending gallery submit without verified email). Download also requires verify.
+Throwbacks auto-submit the same way after continue. Ready step only appears if auto-save fails (manual “Add to Party Gallery”, still no OTP). Download / “See my photos” still require verify.

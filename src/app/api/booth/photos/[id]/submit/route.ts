@@ -10,8 +10,9 @@ import {
 } from "@/lib/booth/supabase";
 
 /**
- * Permanent gallery association requires a verified booth session.
- * Anonymous drafts created in this browser can be claimed on submit.
+ * Gallery save does not require email OTP.
+ * Verified sessions can claim anon drafts; otherwise the browser anon cookie
+ * that owns the draft is enough to submit for moderation.
  * On Vercel preview/prod this MUST persist to Supabase (same project as RSVPs).
  */
 export async function POST(
@@ -19,15 +20,6 @@ export async function POST(
   ctx: { params: Promise<{ id: string }> },
 ) {
   const auth = await readBoothSessionFromRequest(request);
-  if (!auth) {
-    return NextResponse.json(
-      {
-        error: "Verify your email to save this photo to the Party Gallery.",
-        needsAuth: true,
-      },
-      { status: 401 },
-    );
-  }
 
   if (boothRequiresRemoteDb() && !boothDbEnabled()) {
     return NextResponse.json(
@@ -46,7 +38,7 @@ export async function POST(
     return NextResponse.json({ error: "Photo not found." }, { status: 404 });
   }
 
-  const ownsVerified = photo.guestEmail === auth.guest.email;
+  const ownsVerified = Boolean(auth && photo.guestEmail === auth.guest.email);
   const ownsAnonDraft =
     isAnonBoothEmail(photo.guestEmail) && anonOwnsEmail(request, photo.guestEmail);
 
@@ -54,7 +46,7 @@ export async function POST(
     return NextResponse.json({ error: "Photo not found." }, { status: 404 });
   }
 
-  if (ownsAnonDraft && !ownsVerified) {
+  if (auth && ownsAnonDraft && !ownsVerified) {
     photo = await claimPhotoToGuest(photo, {
       email: auth.guest.email,
       firstName: auth.guest.firstName,
@@ -78,7 +70,7 @@ export async function POST(
       message:
         photo.status === "approved"
           ? "Already in the party gallery."
-          : "Your photo has been received and is awaiting approval. Once approved, it will be added to the event slideshow and Party Gallery.",
+          : "Added to the Party Gallery! It’s awaiting a quick host check, then it joins the slideshow.",
     });
   }
 
@@ -98,6 +90,6 @@ export async function POST(
     persistBackend: boothDbEnabled() ? "supabase" : "local",
     supabaseProjectRef: projectRef,
     message:
-      "Your photo has been received and is awaiting approval. Once approved, it will be added to the event slideshow and Party Gallery.",
+      "Added to the Party Gallery! It’s awaiting a quick host check, then it joins the slideshow.",
   });
 }

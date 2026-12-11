@@ -20,8 +20,13 @@ export type EditableEmailTemplateId =
   | "party_tomorrow"
   | "party_today"
   | "thank_you"
+  | "booth_reminder"
   | "owner_alert"
   | "abandoned_digest";
+
+/** Deadline called out in the Photo Booth blast (Saturday before Dec 19 party). */
+export const BOOTH_REMINDER_DEADLINE_LABEL =
+  "Saturday, December 13, 2026 at 2:00 PM Eastern (America/New_York)";
 
 /** Fields Kathy can edit and save. */
 export type EmailTemplateCopy = {
@@ -106,6 +111,15 @@ export const EMAIL_TEMPLATE_META: EmailTemplateMeta[] = [
     blurb: "Day-after thank-you — remind folks to upload pictures.",
     audience: "Guests who came",
     sendable: true,
+  },
+  {
+    id: "booth_reminder",
+    label: "Photo Booth reminder",
+    blurb: "Nudge guests to upload or generate 80s photos before Saturday 2PM ET.",
+    audience: "Guests who are coming (have email)",
+    sendable: true,
+    howToSend:
+      "One-click “Send booth reminder” on Templates, or open this card and hit SEND TO GUESTS COMING. Needs RESEND_API_KEY + RESEND_FROM_EMAIL for live delivery; otherwise it stubs and logs.",
   },
   {
     id: "owner_alert",
@@ -259,6 +273,23 @@ The family`,
     ctaLabel: "Upload Pictures",
     ctaUrl: "{{uploadLink}}",
     uploadLink: "https://example.com/upload-party-photos",
+  },
+  booth_reminder: {
+    subject: "Photo Booth by Saturday 2PM — {{brandName}}",
+    eyebrow: "Party Gallery call",
+    headline: "Drop Your 80s Photos!",
+    body: `Hey {{guestName}}!
+
+The Photo Booth is open on the invite — upload a current pic for an AI 80s transform, or drop a photo that's already 80s straight into the Party Gallery.
+
+Deadline: Saturday, December 13, 2026 at 2:00 PM Eastern (America/New_York) — the Saturday before the Friday Dec 19 party.
+
+No verify code needed to save. Hit the button, create or upload, and you're in.
+
+See you on the floor!`,
+    ctaLabel: "Open Photo Booth",
+    ctaUrl: "{{inviteUrl}}/#photobooth",
+    uploadLink: "",
   },
   owner_alert: {
     subject: "New RSVP: {{guestName}} · {{guestCount}} guests ({{status}})",

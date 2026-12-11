@@ -116,7 +116,7 @@ export function PhotoBooth() {
   const [rsvpPrompt, setRsvpPrompt] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const pendingAction = useRef<
-    "ai" | "throwback" | "myphotos" | "submit" | "download" | null
+    "ai" | "throwback" | "myphotos" | "download" | null
   >(null);
   const pendingDownloadId = useRef<string | null>(null);
   const pendingFile = useRef<File | null>(null);
@@ -356,13 +356,13 @@ export function PhotoBooth() {
   }, [step]);
 
   const requireAuthThen = async (
-    action: "ai" | "throwback" | "myphotos" | "submit" | "download",
+    action: "ai" | "throwback" | "myphotos" | "download",
   ) => {
     setError("");
     const data = await refreshSession();
     if (data.authenticated) {
       if (action === "myphotos") setStep("myphotos");
-      else if (action === "submit" || action === "download") {
+      else if (action === "download") {
         return true;
       } else if (action === "throwback") {
         setMode("throwback");
@@ -511,10 +511,6 @@ export function PhotoBooth() {
     pendingAction.current = null;
     const queued = pendingFile.current;
     pendingFile.current = null;
-    if (next === "submit") {
-      await submitToGallery({ skipAuthCheck: true });
-      return;
-    }
     if (next === "download") {
       const id = pendingDownloadId.current || resultId;
       pendingDownloadId.current = null;
@@ -683,7 +679,11 @@ export function PhotoBooth() {
           draftExpiresAt: nextExpires,
         });
       }
-      setStep("ready");
+      // Auto-add to Party Gallery — no email verify gate.
+      const saved = await submitToGallery({ photoId: nextId, quietBusy: true });
+      if (!saved) {
+        setStep("ready");
+      }
     } catch (err) {
       clearProgressTicker();
       setPolaroidPhase("idle");
@@ -699,30 +699,23 @@ export function PhotoBooth() {
     }
   };
 
-  const submitToGallery = async (opts?: { skipAuthCheck?: boolean }) => {
-    if (!resultId) return;
-    if (!opts?.skipAuthCheck) {
-      const ok = await requireAuthThen("submit");
-      if (!ok) return;
+  const submitToGallery = async (opts?: {
+    photoId?: string | null;
+    quietBusy?: boolean;
+  }) => {
+    const id = opts?.photoId || resultId;
+    if (!id) return false;
+    if (!opts?.quietBusy) {
+      setBusy(true);
+      setError("");
     }
-    setBusy(true);
-    setError("");
     try {
-      const res = await fetch(`/api/booth/photos/${resultId}/submit`, { method: "POST" });
-      const data = await readBoothJson<{ error?: string; needsAuth?: boolean }>(res);
-      if (res.status === 401 || data.needsAuth) {
-        pendingAction.current = "submit";
-        setOtpSent(false);
-        setDevCode(null);
-        setStep("auth");
-        setError(
-          guestVisibleBoothError(
-            data.error,
-            "Verify your email to save this photo.",
-          ),
-        );
-        return;
-      }
+      const res = await fetch(`/api/booth/photos/${id}/submit`, { method: "POST" });
+      const data = await readBoothJson<{
+        error?: string;
+        message?: string;
+        ok?: boolean;
+      }>(res);
       if (!res.ok) {
         throw new Error(
           guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.saveFailed),
@@ -733,6 +726,7 @@ export function PhotoBooth() {
       setStep("submitted");
       persistDraftFlow("submitted");
       offerRsvpHandoff((session.guest as Guest | null) || guest, { forcePopup: true });
+      return true;
     } catch (err) {
       setError(
         guestVisibleBoothError(
@@ -740,8 +734,9 @@ export function PhotoBooth() {
           BOOTH_GUEST_MESSAGES.saveFailed,
         ),
       );
+      return false;
     } finally {
-      setBusy(false);
+      if (!opts?.quietBusy) setBusy(false);
     }
   };
 
@@ -949,7 +944,7 @@ export function PhotoBooth() {
                       View your saved photo (24h)
                     </button>
                     <p className="booth-entry-choice-hint">
-                      Your last booth draft is still here — download or add to the gallery.
+                      Your last booth draft is still here — open it to finish or download.
                     </p>
                   </div>
                 ) : null}
@@ -975,22 +970,18 @@ export function PhotoBooth() {
           ) : null}
 
           {!loading && step === "auth" ? (
-            <div className="mx-auto max-w-md space-y-4 text-center" data-booth-auth="verify-at-save">
+            <div className="mx-auto max-w-md space-y-4 text-center" data-booth-auth="verify-library">
               <h3 className="booth-panel-title">
                 {pendingAction.current === "download"
                   ? "Verify your email to download"
-                  : pendingAction.current === "submit" || resultId
-                    ? "Verify to save"
-                    : pendingAction.current === "myphotos"
-                      ? "See my photos"
-                      : "Verify your email"}
+                  : pendingAction.current === "myphotos"
+                    ? "See my photos"
+                    : "Verify your email"}
               </h3>
               <p className="text-sm text-white/70">
                 {pendingAction.current === "download"
-                  ? "Verify once with a one-time code, then you can download this photo and any others in this session."
-                  : pendingAction.current === "submit" || resultId
-                    ? "Verify once to add this photo to the Party Gallery and your library. Creating AI drafts does not need email — download and gallery save do."
-                    : "We email a one-time code. Same flow whether you've RSVP'd or not — Photo Booth never marks you as attending."}
+                  ? "Verify once with a one-time code, then you can download this photo and any others in this session. Gallery saves no longer need a code."
+                  : "We email a one-time code for downloads and your photo library. Saving to the Party Gallery is automatic — no code needed."}
               </p>
               {!otpSent ? (
                 <form onSubmit={startAuth} className="space-y-3 text-left">
@@ -1042,9 +1033,7 @@ export function PhotoBooth() {
                       ? "Checking…"
                       : pendingAction.current === "download"
                         ? "Verify & download"
-                        : pendingAction.current === "submit" || resultId
-                          ? "Verify & save to gallery"
-                          : "Verify & continue"}
+                        : "Verify & continue"}
                   </button>
                   <button
                     type="button"
@@ -1154,8 +1143,8 @@ export function PhotoBooth() {
                 <h3 className="booth-panel-title">Your Photo</h3>
                 <p className="mt-2 text-sm text-white/75">
                   {mode === "throwback"
-                    ? "We'll keep this private until you verify email to add it to the Party Gallery."
-                    : "This is the photo you selected. Ready to print it as a late-80s / early-90s film snapshot?"}
+                    ? "We'll add this straight to the Party Gallery after you continue — no email code needed."
+                    : "This is the photo you selected. Ready to print it as a late-80s / early-90s film snapshot? We'll add the result to the Party Gallery automatically."}
                 </p>
                 {!aiConfigured && mode === "ai" ? (
                   <p className="booth-error">{BOOTH_GUEST_MESSAGES.aiUnavailable}</p>
@@ -1311,8 +1300,9 @@ export function PhotoBooth() {
                   {mode === "throwback" ? "Throwback ready!" : "Your 80's Photo is Ready!"}
                 </h3>
                 <p className="booth-subcopy">
-                  Verify your email to download or add this photo to the Party Gallery. Creating
-                  another draft stays available (5 AI photos per hour).
+                  Gallery save didn&apos;t finish yet — tap below to add it (no email code). Download
+                  still uses a one-time email verify. Creating another draft stays available (5 AI
+                  photos per hour).
                 </p>
                 <p className="booth-download-note" data-download-type="raw">
                   Download is the raw 80s photo only — no Polaroid frame or logo.
@@ -1325,7 +1315,7 @@ export function PhotoBooth() {
                     onClick={() => void submitToGallery()}
                     data-booth-save="gallery"
                   >
-                    Add to Party Gallery
+                    {busy ? "Adding…" : "Add to Party Gallery"}
                   </button>
                   <button
                     type="button"
@@ -1371,10 +1361,10 @@ export function PhotoBooth() {
                 <div className="booth-status-icon is-ok" aria-hidden>
                   ✓
                 </div>
-                <h3 className="booth-panel-title">Submitted to Party Gallery!</h3>
-                <p className="mt-3 text-sm leading-relaxed text-white/75">
-                  Your photo has been received and is awaiting approval. Once approved, it will be
-                  added to the event slideshow and Party Gallery.
+                <h3 className="booth-panel-title">Added to the Party Gallery!</h3>
+                <p className="mt-3 text-sm leading-relaxed text-white/75" data-booth-save="confirmed">
+                  You&apos;re in — no verify code needed. Your photo is queued for a quick host check,
+                  then it joins the event slideshow and Party Gallery.
                 </p>
                 <p className="booth-download-note" data-download-type="raw">
                   Download is the raw 80s photo only — no Polaroid frame or logo.
@@ -1533,10 +1523,11 @@ export function PhotoBooth() {
                   type="button"
                   className="booth-btn booth-btn-green"
                   onClick={async () => {
-                    setResultId(lightbox.id);
+                    const id = lightbox.id;
+                    setResultId(id);
                     setResultUrl(lightbox.url);
                     setLightbox(null);
-                    await submitToGallery();
+                    await submitToGallery({ photoId: id });
                   }}
                 >
                   Add to gallery

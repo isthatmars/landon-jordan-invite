@@ -1037,6 +1037,22 @@ export function AdminApp() {
               Simple buttons — tap one to open it, edit the words, preview the hero look, then
               send. Opening another closes the last.
             </p>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className="btn-pink-outline text-xs disabled:opacity-60"
+                disabled={sending}
+                onClick={() => void triggerReminder("booth_reminder")}
+                data-admin-action="send-booth-reminder"
+              >
+                {sending ? "SENDING…" : "SEND BOOTH REMINDER"}
+              </button>
+              <p className="text-xs text-violet-300 max-w-xl leading-relaxed">
+                One-click blast to attending guests with email — Photo Booth by{" "}
+                <strong className="text-white font-semibold">Sat Dec 13, 2026 · 2:00 PM ET</strong>.
+                Uses Resend when keys are set; otherwise stubs + logs.
+              </p>
+            </div>
           </div>
 
           <div className="admin-templates-grid grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1256,7 +1272,11 @@ function TemplateEditor({
             disabled={sending}
             onClick={onSend}
           >
-            {sending ? "SENDING…" : "SEND TO GUESTS COMING"}
+            {sending
+              ? "SENDING…"
+              : id === "booth_reminder"
+                ? "SEND BOOTH REMINDER"
+                : "SEND TO GUESTS COMING"}
           </button>
         )}
         {meta.ownerDigest && (

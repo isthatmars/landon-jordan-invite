@@ -90,7 +90,7 @@ export async function POST(request: Request) {
     anonymous: !auth,
     /** @deprecated Prefer rawUrl — downloads are unframed photos. */
     brandedUrl: rawUrl,
-    message: "Throwback ready. Verify your email to add it to the Party Gallery.",
+    message: "Throwback ready — adding it to the Party Gallery.",
   });
   if (anon?.created) attachAnonCookie(res, anon.token);
   return res;

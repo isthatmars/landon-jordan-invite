@@ -27,6 +27,7 @@ const BLAST_IDS: EditableEmailTemplateId[] = [
   "party_tomorrow",
   "party_today",
   "thank_you",
+  "booth_reminder",
 ];
 
 function summarize(results: NotifyResult[]): ReminderLog["status"] {

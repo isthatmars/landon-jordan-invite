@@ -68,10 +68,25 @@ export async function GET(
 
   try {
     const bytes = await getObject(ref.bucket, ref.path);
-    const filename = `landon-jordan-80s-${photo.kind}-${photo.id}.jpg`;
+    const mime = (photo.mime || "image/jpeg").toLowerCase();
+    const ext =
+      mime === "video/mp4" || mime === "video/x-m4v"
+        ? "mp4"
+        : mime === "video/quicktime"
+          ? "mov"
+          : mime === "video/webm"
+            ? "webm"
+            : mime === "image/png"
+              ? "png"
+              : mime === "image/webp"
+                ? "webp"
+                : mime.startsWith("video/")
+                  ? "mp4"
+                  : "jpg";
+    const filename = `landon-jordan-80s-${photo.kind}-${photo.id}.${ext}`;
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
-        "Content-Type": "image/jpeg",
+        "Content-Type": mime.startsWith("image/") || mime.startsWith("video/") ? mime : "application/octet-stream",
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "private, max-age=60",
       },

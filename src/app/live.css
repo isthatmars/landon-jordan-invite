@@ -54,6 +54,7 @@
 }
 
 .live-banner,
+.live-gallery,
 .live-panel,
 .live-footer {
   position: relative;
@@ -429,11 +430,212 @@
   color: #8f7fa8;
 }
 
+.live-reminder {
+  margin: 0.85rem auto 0;
+  max-width: 28rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--live-lime) 40%, transparent);
+  background: rgba(198, 255, 0, 0.08);
+  font-size: 0.92rem;
+  line-height: 1.4;
+  color: #e8ff9a;
+}
+
+.live-gallery {
+  width: min(100%, 40rem);
+  margin: 0 auto 1.35rem;
+  animation: live-rise 0.75s ease-out 0.1s both;
+}
+
+.live-gallery-head {
+  padding: 0 0.15rem 0.55rem;
+}
+
+.live-gallery-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+  color: #b7a8cc;
+}
+
+.live-gallery-empty {
+  margin: 0;
+  padding: 1rem;
+  border-radius: 0.85rem;
+  border: 1px dashed color-mix(in srgb, var(--live-pink) 40%, transparent);
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: #d4c6e8;
+}
+
+.live-gallery-strip {
+  display: flex;
+  gap: 0.65rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  padding: 0.15rem 0.1rem 0.55rem;
+  outline: none;
+}
+
+.live-gallery-strip:focus-visible {
+  box-shadow: 0 0 0 2px #38d9ff88;
+  border-radius: 0.5rem;
+}
+
+.live-gallery-tile {
+  position: relative;
+  flex: 0 0 auto;
+  width: min(72vw, 11.5rem);
+  aspect-ratio: 1;
+  padding: 0;
+  border: 2px solid color-mix(in srgb, var(--live-pink) 45%, transparent);
+  border-radius: 0.85rem;
+  overflow: hidden;
+  background: #120018;
+  scroll-snap-align: start;
+  cursor: pointer;
+}
+
+.live-gallery-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.live-gallery-badge {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.35rem;
+  background: rgba(0, 0, 0, 0.65);
+  color: var(--live-teal);
+  font-family: var(--font-nav), sans-serif;
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.live-gallery-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 1.4rem 0.5rem 0.45rem;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.82));
+  color: #fff;
+  font-family: var(--font-nav), sans-serif;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-align: left;
+}
+
+.live-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(0.75rem + env(safe-area-inset-top)) 0.75rem
+    calc(0.75rem + env(safe-area-inset-bottom));
+  background: rgba(4, 0, 10, 0.92);
+}
+
+.live-lightbox-inner {
+  width: min(100%, 42rem);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.live-lightbox-bar,
+.live-lightbox-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.live-lightbox-name {
+  margin: 0;
+  font-family: var(--font-nav), sans-serif;
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--live-lime);
+}
+
+.live-lightbox-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.live-lightbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.55rem;
+  border: none;
+  font-family: var(--font-nav), sans-serif;
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #120018;
+  background: linear-gradient(105deg, var(--live-pink), var(--live-teal));
+  cursor: pointer;
+}
+
+.live-lightbox-btn--ghost {
+  background: transparent;
+  color: var(--live-teal);
+  border: 1.5px solid color-mix(in srgb, var(--live-teal) 70%, transparent);
+}
+
+.live-lightbox-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.live-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background: #000;
+}
+
+.live-lightbox-media {
+  display: block;
+  width: 100%;
+  max-height: min(72dvh, 36rem);
+  object-fit: contain;
+  background: #000;
+}
+
+.live-lightbox-count {
+  font-size: 0.85rem;
+  color: #b7a8cc;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .live-sky::after,
   .live-banner-brand,
   .live-banner,
   .live-panel,
+  .live-gallery,
   .live-toast {
     animation: none;
   }

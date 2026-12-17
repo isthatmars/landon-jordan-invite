@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { listApprovedGallery } from "@/lib/booth/db";
 import { objectUrl, parseStoredRef } from "@/lib/booth/storage";
 
-/** Public slideshow — approved photos only. */
+/** Public slideshow /live gallery — approved photos & videos only. */
 export async function GET() {
   const photos = await listApprovedGallery();
   const items = await Promise.all(
@@ -19,11 +19,15 @@ export async function GET() {
           url = null;
         }
       }
+      const mime = p.mime || "image/jpeg";
       return {
         id: p.id,
         kind: p.kind,
-        firstName: p.guestFirstName,
+        firstName: p.guestFirstName || "Guest",
+        mime,
+        isVideo: mime.startsWith("video/"),
         url,
+        downloadUrl: `/api/booth/photos/${encodeURIComponent(p.id)}/download`,
         createdAt: p.createdAt,
       };
     }),

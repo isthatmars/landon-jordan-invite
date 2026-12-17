@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
+import { LiveCountdown } from "@/components/LiveCountdown";
 import { LiveUpload } from "@/components/LiveUpload";
+import { resolvePartyCalendarFacts } from "@/lib/party-calendar";
 import { getLiveWindowState, liveUploadPublicUrl } from "@/lib/live-window";
 import { partySiteUrl } from "@/lib/notifications";
+import { getStore } from "@/lib/store";
 import "../live.css";
 
 export const dynamic = "force-dynamic";
@@ -21,9 +24,11 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function LivePage() {
+export default async function LivePage() {
   const windowState = getLiveWindowState();
   const siteUrl = partySiteUrl();
+  const store = await getStore();
+  const partyStartIso = resolvePartyCalendarFacts(store.content).startLocal.toISOString();
 
   return (
     <main className="live-page">
@@ -31,6 +36,7 @@ export default function LivePage() {
       <header className="live-banner">
         <p className="live-banner-brand">Landon &amp; Jordan</p>
         <p className="live-banner-sub">80s Birthday Party · Live uploads</p>
+        <LiveCountdown partyStartIso={partyStartIso} />
       </header>
       <LiveUpload window={windowState} siteUrl={siteUrl} />
       <footer className="live-footer">

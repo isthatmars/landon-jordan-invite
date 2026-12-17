@@ -82,9 +82,18 @@ export async function GET(request: Request) {
 
   try {
     const bytes = await getObject(bucket as BoothBucket, objectPath);
+    const lower = objectPath.toLowerCase();
+    let contentType = "image/jpeg";
+    if (lower.endsWith(".png")) contentType = "image/png";
+    else if (lower.endsWith(".webp")) contentType = "image/webp";
+    else if (lower.endsWith(".gif")) contentType = "image/gif";
+    else if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) contentType = "video/mp4";
+    else if (lower.endsWith(".mov")) contentType = "video/quicktime";
+    else if (lower.endsWith(".webm")) contentType = "video/webm";
+    else if (lower.endsWith(".heic") || lower.endsWith(".heif")) contentType = "image/heic";
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
-        "Content-Type": "image/jpeg",
+        "Content-Type": contentType,
         "Cache-Control": "private, max-age=60",
       },
     });

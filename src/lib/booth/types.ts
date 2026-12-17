@@ -1,4 +1,4 @@
-export type BoothPhotoKind = "ai" | "throwback";
+export type BoothPhotoKind = "ai" | "throwback" | "live";
 
 export type BoothPhotoStatus =
   | "private"

@@ -35,6 +35,7 @@ type AdminPhoto = {
   guestEmail: string;
   guestFirstName: string;
   status: string;
+  mime?: string;
   url: string | null;
   errorMessage: string | null;
   createdAt: string;
@@ -58,7 +59,7 @@ const TABS: {
     label: "Photos",
     accent: "purple",
     explainer:
-      "Moderate AI Polaroids and throwbacks — approve for the party gallery, reject, download, or ZIP.",
+      "Moderate AI Polaroids, throwbacks, and live QR uploads — approve for the party gallery, reject, download, or ZIP.",
   },
   {
     id: "content",
@@ -509,7 +510,7 @@ export function AdminApp() {
                 value={photoFilter.kind}
                 onChange={(e) => setPhotoFilter((f) => ({ ...f, kind: e.target.value }))}
               >
-                {["all", "ai", "throwback"].map((s) => (
+                {["all", "ai", "throwback", "live"].map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -610,8 +611,18 @@ export function AdminApp() {
                     {p.kind} · {p.status}
                   </label>
                   {p.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={p.url} alt="" className="mb-2 aspect-square w-full rounded-lg object-cover" />
+                    String(p.mime || "").startsWith("video/") ? (
+                      <video
+                        src={p.url}
+                        className="mb-2 aspect-square w-full rounded-lg object-cover"
+                        controls
+                        playsInline
+                        preload="metadata"
+                      />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={p.url} alt="" className="mb-2 aspect-square w-full rounded-lg object-cover" />
+                    )
                   ) : (
                     <div className="mb-2 aspect-square rounded-lg bg-white/10" />
                   )}

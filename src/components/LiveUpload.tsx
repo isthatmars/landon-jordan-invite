@@ -150,6 +150,9 @@ export function LiveUpload({ window: liveWindow, siteUrl }: Props) {
         <p className="live-meta">
           Window: Sat Dec 20 – Mon Dec 22, 2026 · America/New_York
         </p>
+        <p className="live-note">
+          After the weekend, scroll the gallery above to see everyone’s approved uploads.
+        </p>
         <a className="live-link" href={siteUrl}>
           Back to the invite
         </a>

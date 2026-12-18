@@ -14,6 +14,10 @@ import {
   BOOTH_GUEST_MESSAGES,
   guestVisibleBoothError,
 } from "@/lib/booth/guestMessages";
+import {
+  PARTY_SLIDESHOW_CLOSED,
+  PARTY_SLIDESHOW_CLOSED_MESSAGE,
+} from "@/lib/booth/galleryClosed";
 import { readBoothJson } from "@/lib/booth/http";
 import {
   clearBoothFlowSnapshot,
@@ -382,9 +386,17 @@ export function PhotoBooth() {
     }
   }, [step]);
 
+  const notifySlideshowClosed = () => {
+    setError(PARTY_SLIDESHOW_CLOSED_MESSAGE);
+  };
+
   const requireAuthThen = async (
     action: "ai" | "throwback" | "myphotos" | "download",
   ) => {
+    if (PARTY_SLIDESHOW_CLOSED && action === "throwback") {
+      notifySlideshowClosed();
+      return false;
+    }
     setError("");
     const data = await refreshSession();
     if (data.authenticated) {
@@ -480,6 +492,11 @@ export function PhotoBooth() {
   };
 
   const startCreate = (action: "ai" | "throwback") => {
+    // Throwback path exists only to feed the party slideshow — closed with it.
+    if (PARTY_SLIDESHOW_CLOSED && action === "throwback") {
+      notifySlideshowClosed();
+      return;
+    }
     setError("");
     setMode(action);
     setStep("upload");
@@ -592,6 +609,11 @@ export function PhotoBooth() {
       return;
     }
     if (next === "throwback") {
+      if (PARTY_SLIDESHOW_CLOSED) {
+        notifySlideshowClosed();
+        setStep("entry");
+        return;
+      }
       setMode("throwback");
       if (queuedMany?.length) await onFiles(queuedMany, "throwback");
       else if (queued) await onFile(queued, "throwback");
@@ -672,15 +694,22 @@ export function PhotoBooth() {
   };
 
   const submitPhotoId = async (photoId: string) => {
+    if (PARTY_SLIDESHOW_CLOSED) {
+      throw new Error(PARTY_SLIDESHOW_CLOSED_MESSAGE);
+    }
     const res = await fetch(`/api/booth/photos/${photoId}/submit`, { method: "POST" });
     const data = await readBoothJson<{
       error?: string;
       message?: string;
       ok?: boolean;
+      closed?: boolean;
     }>(res);
     if (!res.ok) {
       throw new Error(
-        guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.saveFailed),
+        guestVisibleBoothError(
+          data.message || data.error,
+          BOOTH_GUEST_MESSAGES.saveFailed,
+        ),
       );
     }
     return true;
@@ -688,6 +717,10 @@ export function PhotoBooth() {
 
   /** Already-80s path: create throwback + gallery-submit for each temp upload (no OTP). */
   const runThrowbackBatch = async (ids: string[]) => {
+    if (PARTY_SLIDESHOW_CLOSED) {
+      notifySlideshowClosed();
+      return;
+    }
     setBusy(true);
     setError("");
     setGalleryAddedCount(0);
@@ -795,6 +828,10 @@ export function PhotoBooth() {
 
     // Multi (or single) already-80s → batch gallery add, no AI / no OTP.
     if (mode === "throwback") {
+      if (PARTY_SLIDESHOW_CLOSED) {
+        notifySlideshowClosed();
+        return;
+      }
       await runThrowbackBatch(ids);
       return;
     }
@@ -868,12 +905,9 @@ export function PhotoBooth() {
           draftExpiresAt: nextExpires,
         });
       }
-      // Auto-add to Party Gallery — no email verify gate.
-      const saved = await submitToGallery({ photoId: nextId, quietBusy: true });
-      if (saved) setGalleryAddedCount(1);
-      if (!saved) {
-        setStep("ready");
-      }
+      // Party slideshow intake is closed — keep the draft private for download only.
+      setStep("ready");
+      persistDraftFlow("ready");
     } catch (err) {
       clearProgressTicker();
       setPolaroidPhase("idle");
@@ -893,6 +927,10 @@ export function PhotoBooth() {
     photoId?: string | null;
     quietBusy?: boolean;
   }) => {
+    if (PARTY_SLIDESHOW_CLOSED) {
+      notifySlideshowClosed();
+      return false;
+    }
     const id = opts?.photoId || resultId;
     if (!id) return false;
     if (!opts?.quietBusy) {
@@ -905,10 +943,14 @@ export function PhotoBooth() {
         error?: string;
         message?: string;
         ok?: boolean;
+        closed?: boolean;
       }>(res);
       if (!res.ok) {
         throw new Error(
-          guestVisibleBoothError(data.error, BOOTH_GUEST_MESSAGES.saveFailed),
+          guestVisibleBoothError(
+            data.message || data.error,
+            BOOTH_GUEST_MESSAGES.saveFailed,
+          ),
         );
       }
       clearBoothFlowSnapshot();
@@ -1107,9 +1149,8 @@ export function PhotoBooth() {
                   <p className="booth-entry-welcome">Welcome back, {welcomeName}.</p>
                 ) : null}
                 <p className="booth-subcopy booth-entry-subcopy">
-                  Two ways into the booth: upload a <strong>current</strong> photo and
-                  we&apos;ll turn it into an 80s throwback, or upload a photo that&apos;s{" "}
-                  <strong>already 80s</strong> to add to the party slideshow.
+                  Upload a <strong>current</strong> photo and we&apos;ll turn it into an 80s
+                  throwback you can download. The party slideshow is closed for new photos.
                 </p>
                 <div className="booth-entry-choices" role="group" aria-label="Photo Booth paths">
                   <button
@@ -1123,14 +1164,18 @@ export function PhotoBooth() {
                   <p className="booth-entry-choice-hint">AI transforms it into a late-80s film snapshot.</p>
                   <button
                     type="button"
-                    className="booth-btn booth-btn-outline booth-entry-choice"
+                    className={`booth-btn booth-btn-outline booth-entry-choice${PARTY_SLIDESHOW_CLOSED ? " is-closed" : ""}`}
                     disabled={busy}
+                    aria-disabled={PARTY_SLIDESHOW_CLOSED || undefined}
                     onClick={() => startCreate("throwback")}
+                    data-booth-save="gallery-closed"
                   >
                     Upload 80&apos;s photo
                   </button>
-                  <p className="booth-entry-choice-hint">
-                    Skip the AI — send one or more already-80s shots to the gallery.
+                  <p className="booth-entry-choice-hint booth-closed-hint">
+                    {PARTY_SLIDESHOW_CLOSED
+                      ? "Party slideshow closed — this path no longer adds photos."
+                      : "Skip the AI — send one or more already-80s shots to the gallery."}
                   </p>
                 </div>
                 {resultId && resultUrl ? (
@@ -1179,8 +1224,8 @@ export function PhotoBooth() {
               </h3>
               <p className="text-sm text-white/70">
                 {pendingAction.current === "download"
-                  ? "Verify once with a one-time code, then you can download this photo and any others in this session. Gallery saves no longer need a code."
-                  : "We email a one-time code for downloads and your photo library. Saving to the Party Gallery is automatic — no code needed."}
+                  ? "Verify once with a one-time code, then you can download this photo and any others in this session."
+                  : "We email a one-time code for downloads and your photo library."}
               </p>
               {!otpSent ? (
                 <form onSubmit={startAuth} className="space-y-3 text-left">
@@ -1382,10 +1427,12 @@ export function PhotoBooth() {
                 </h3>
                 <p className="mt-2 text-sm text-white/75">
                   {mode === "throwback"
-                    ? isThrowbackBatch
-                      ? `We'll add all ${throwbackCount} photos straight to the Party Gallery after you continue — no email code needed.`
-                      : "We'll add this straight to the Party Gallery after you continue — no email code needed."
-                    : "This is the photo you selected. Ready to print it as a late-80s / early-90s film snapshot? We'll add the result to the Party Gallery automatically."}
+                    ? PARTY_SLIDESHOW_CLOSED
+                      ? "The party slideshow has been closed — throwbacks can no longer be added."
+                      : isThrowbackBatch
+                        ? `We'll add all ${throwbackCount} photos straight to the Party Gallery after you continue — no email code needed.`
+                        : "We'll add this straight to the Party Gallery after you continue — no email code needed."
+                    : "This is the photo you selected. Ready to print it as a late-80s / early-90s film snapshot? You can download the result when it’s ready."}
                 </p>
                 {!aiConfigured && mode === "ai" ? (
                   <p className="booth-error">{BOOTH_GUEST_MESSAGES.aiUnavailable}</p>
@@ -1411,13 +1458,27 @@ export function PhotoBooth() {
                 <div className="booth-btn-stack">
                   <button
                     type="button"
-                    className="booth-btn booth-btn-pink"
+                    className={`booth-btn booth-btn-pink${PARTY_SLIDESHOW_CLOSED && mode === "throwback" ? " is-closed" : ""}`}
                     disabled={
                       busy ||
                       !consent ||
                       (mode === "ai" && (!aiConfigured || (rate !== null && !rate.allowed)))
                     }
-                    onClick={() => void runGenerate()}
+                    aria-disabled={
+                      PARTY_SLIDESHOW_CLOSED && mode === "throwback" ? true : undefined
+                    }
+                    onClick={() => {
+                      if (PARTY_SLIDESHOW_CLOSED && mode === "throwback") {
+                        notifySlideshowClosed();
+                        return;
+                      }
+                      void runGenerate();
+                    }}
+                    data-booth-save={
+                      mode === "throwback" && PARTY_SLIDESHOW_CLOSED
+                        ? "gallery-closed"
+                        : undefined
+                    }
                   >
                     {mode === "throwback"
                       ? isThrowbackBatch
@@ -1574,9 +1635,9 @@ export function PhotoBooth() {
                   {mode === "throwback" ? "Throwback ready!" : "Your 80's Photo is Ready!"}
                 </h3>
                 <p className="booth-subcopy">
-                  Gallery save didn&apos;t finish yet — tap below to add it (no email code). Download
-                  still uses a one-time email verify. Creating another draft stays available (5 AI
-                  photos per hour).
+                  {PARTY_SLIDESHOW_CLOSED
+                    ? "Download your photo anytime (email verify). The party slideshow is closed for new adds. Creating another draft stays available (5 AI photos per hour)."
+                    : "Gallery save didn’t finish yet — tap below to add it (no email code). Download still uses a one-time email verify. Creating another draft stays available (5 AI photos per hour)."}
                 </p>
                 <p className="booth-download-note" data-download-type="raw">
                   Download is the raw 80s photo only — no Polaroid frame or logo.
@@ -1584,12 +1645,23 @@ export function PhotoBooth() {
                 <div className="booth-btn-stack mx-auto md:mx-0">
                   <button
                     type="button"
-                    className="booth-btn booth-btn-pink"
-                    disabled={busy}
-                    onClick={() => void submitToGallery()}
-                    data-booth-save="gallery"
+                    className={`booth-btn booth-btn-pink${PARTY_SLIDESHOW_CLOSED ? " is-closed" : ""}`}
+                    disabled={busy && !PARTY_SLIDESHOW_CLOSED}
+                    aria-disabled={PARTY_SLIDESHOW_CLOSED || undefined}
+                    onClick={() => {
+                      if (PARTY_SLIDESHOW_CLOSED) {
+                        notifySlideshowClosed();
+                        return;
+                      }
+                      void submitToGallery();
+                    }}
+                    data-booth-save={PARTY_SLIDESHOW_CLOSED ? "gallery-closed" : "gallery"}
                   >
-                    {busy ? "Adding…" : "Add to Party Gallery"}
+                    {PARTY_SLIDESHOW_CLOSED
+                      ? "Add to Party Gallery"
+                      : busy
+                        ? "Adding…"
+                        : "Add to Party Gallery"}
                   </button>
                   <button
                     type="button"
@@ -1809,8 +1881,14 @@ export function PhotoBooth() {
               {lightbox.status === "private" ? (
                 <button
                   type="button"
-                  className="booth-btn booth-btn-green"
+                  className={`booth-btn booth-btn-green${PARTY_SLIDESHOW_CLOSED ? " is-closed" : ""}`}
+                  aria-disabled={PARTY_SLIDESHOW_CLOSED || undefined}
+                  data-booth-save={PARTY_SLIDESHOW_CLOSED ? "gallery-closed" : "gallery"}
                   onClick={async () => {
+                    if (PARTY_SLIDESHOW_CLOSED) {
+                      notifySlideshowClosed();
+                      return;
+                    }
                     const id = lightbox.id;
                     setResultId(id);
                     setResultUrl(lightbox.url);

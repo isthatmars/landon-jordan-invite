@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { anonOwnsEmail, isAnonBoothEmail } from "@/lib/booth/anon";
 import { isDraftExpired } from "@/lib/booth/draft";
 import { claimPhotoToGuest, getPhoto, upsertPhoto } from "@/lib/booth/db";
+import {
+  PARTY_SLIDESHOW_CLOSED,
+  PARTY_SLIDESHOW_CLOSED_MESSAGE,
+} from "@/lib/booth/galleryClosed";
 import { readBoothSessionFromRequest } from "@/lib/booth/session";
 import {
   boothDbEnabled,
@@ -14,11 +18,26 @@ import {
  * Verified sessions can claim anon drafts; otherwise the browser anon cookie
  * that owns the draft is enough to submit for moderation.
  * On Vercel preview/prod this MUST persist to Supabase (same project as RSVPs).
+ *
+ * When PARTY_SLIDESHOW_CLOSED, refuse every new gallery add (including already-
+ * pending/approved idempotent replies) so direct API calls cannot enqueue photos.
  */
 export async function POST(
   request: Request,
   ctx: { params: Promise<{ id: string }> },
 ) {
+  if (PARTY_SLIDESHOW_CLOSED) {
+    return NextResponse.json(
+      {
+        ok: false,
+        closed: true,
+        error: PARTY_SLIDESHOW_CLOSED_MESSAGE,
+        message: PARTY_SLIDESHOW_CLOSED_MESSAGE,
+      },
+      { status: 403 },
+    );
+  }
+
   const auth = await readBoothSessionFromRequest(request);
 
   if (boothRequiresRemoteDb() && !boothDbEnabled()) {

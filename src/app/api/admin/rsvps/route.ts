@@ -16,7 +16,13 @@ import {
   partyHeadcount,
   partyPeople,
 } from "@/lib/rsvp";
-import { readRsvps, saveRsvp, supabaseRsvpEnabled } from "@/lib/rsvp-db";
+import {
+  deleteRsvp,
+  deleteRsvps,
+  readRsvps,
+  saveRsvp,
+  supabaseRsvpEnabled,
+} from "@/lib/rsvp-db";
 import { getStore, updateStore } from "@/lib/store";
 import type { PartyPerson, RsvpRecord, RsvpStatus } from "@/lib/types";
 
@@ -27,6 +33,28 @@ async function persistRsvp(record: RsvpRecord) {
     if (idx >= 0) s.rsvps[idx] = record;
     else s.rsvps.unshift(record);
   });
+}
+
+async function removeRsvps(ids: string[]) {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return;
+  if (supabaseRsvpEnabled()) {
+    if (unique.length === 1) await deleteRsvp(unique[0]);
+    else await deleteRsvps(unique);
+  }
+  const remove = new Set(unique);
+  await updateStore((s) => {
+    s.rsvps = s.rsvps.filter((row) => !remove.has(row.id));
+  });
+}
+
+async function listedRsvpsPayload() {
+  const next = await readRsvps((await getStore()).rsvps);
+  return {
+    ok: true as const,
+    rsvps: next.filter(hasUsableAdminContact),
+    headcount: partyHeadcount(next),
+  };
 }
 
 
@@ -145,11 +173,35 @@ export async function PATCH(request: Request) {
     r.updatedAt = new Date().toISOString();
   }
   await persistRsvp(r);
-  const next = await readRsvps((await getStore()).rsvps);
+  return NextResponse.json(await listedRsvpsPayload());
+}
+
+export async function DELETE(request: Request) {
+  if (!requireAdminFromRequest(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const body = await request.json().catch(() => null);
+  const ids: string[] = Array.isArray(body?.ids)
+    ? body.ids.filter((id: unknown): id is string => typeof id === "string" && !!id)
+    : typeof body?.id === "string" && body.id
+      ? [body.id]
+      : [];
+  if (!ids.length) {
+    return NextResponse.json({ error: "id or ids required" }, { status: 400 });
+  }
+
+  const store = await getStore();
+  const all = await readRsvps(store.rsvps);
+  const existing = new Set(all.map((r) => r.id));
+  const toDelete = [...new Set(ids)].filter((id) => existing.has(id));
+  if (!toDelete.length) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  await removeRsvps(toDelete);
   return NextResponse.json({
-    ok: true,
-    rsvps: next.filter(hasUsableAdminContact),
-    headcount: partyHeadcount(next),
+    ...(await listedRsvpsPayload()),
+    deleted: toDelete,
   });
 }
 
@@ -188,11 +240,8 @@ export async function POST(request: Request) {
     formCompletedAt: now,
     abandoned: false,
   });
-  const listed = await readRsvps((await getStore()).rsvps);
   return NextResponse.json({
-    ok: true,
+    ...(await listedRsvpsPayload()),
     id,
-    rsvps: listed.filter(hasUsableAdminContact),
-    headcount: partyHeadcount(listed),
   });
 }

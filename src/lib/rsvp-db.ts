@@ -156,3 +156,22 @@ export async function readRsvps(fallback: RsvpRecord[]): Promise<RsvpRecord[]> {
   if (!supabaseRsvpEnabled()) return fallback;
   return listRsvps();
 }
+
+/** Remove companion rows, then the RSVP. No-op when Supabase is not configured. */
+export async function deleteRsvp(id: string): Promise<void> {
+  if (!id) return;
+  await rest(`rsvp_people?rsvp_id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+  await rest(`rsvps?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Delete many RSVPs (and their companion rows). */
+export async function deleteRsvps(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return;
+  for (const id of unique) {
+    await rest(`rsvp_people?rsvp_id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  // PostgREST `in` filter — ids are uid()/sample-* strings safe without quotes.
+  const inList = unique.map((id) => encodeURIComponent(id)).join(",");
+  await rest(`rsvps?id=in.(${inList})`, { method: "DELETE" });
+}

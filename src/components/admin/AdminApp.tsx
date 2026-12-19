@@ -12,7 +12,7 @@ import {
   type EmailTemplateCopy,
   type StoredEmailTemplates,
 } from "@/lib/email-templates";
-import { hasUsableAdminContact, partyHeadcount } from "@/lib/rsvp";
+import { adminDisplayName, hasUsableAdminContact, partyHeadcount } from "@/lib/rsvp";
 import { extractYoutubeId, watchUrl, youtubePosterUrl } from "@/lib/youtube";
 import type {
   MessageLog,
@@ -23,6 +23,8 @@ import type {
   VideoItem,
 } from "@/lib/types";
 import { RsvpCsvExport } from "./RsvpCsvExport";
+import { RsvpDeleteConfirm } from "./RsvpDeleteConfirm";
+import { RsvpEditModal } from "./RsvpEditModal";
 import { SmsFromPhonePanel } from "./SmsFromPhonePanel";
 
 type Tab = "rsvps" | "photos" | "content" | "tracks" | "videos" | "email" | "reminders";
@@ -151,6 +153,12 @@ export function AdminApp() {
     Record<string, "sending" | "sent" | "failed">
   >({});
   const resendInFlight = useRef<Set<string>>(new Set());
+  const [editingRsvp, setEditingRsvp] = useState<RsvpRecord | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<
+    null | { mode: "one"; rsvp: RsvpRecord } | { mode: "bulk"; ids: string[] }
+  >(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [photos, setPhotos] = useState<AdminPhoto[]>([]);
   const [photoFilter, setPhotoFilter] = useState({ status: "all", kind: "all", q: "" });
   const [photoSelected, setPhotoSelected] = useState<string[]>([]);
@@ -255,15 +263,92 @@ export function AdminApp() {
     window.location.reload();
   };
 
+  const applyRsvpList = (data: { rsvps?: RsvpRecord[] }, removedIds: string[] = []) => {
+    setRsvps((data.rsvps || []).filter(hasUsableAdminContact));
+    if (removedIds.length) {
+      const gone = new Set(removedIds);
+      setSelected((s) => s.filter((id) => !gone.has(id)));
+      setAbandoned((rows) => rows.filter((r) => !gone.has(r.id)));
+      setResendState((prev) => {
+        const next = { ...prev };
+        for (const id of removedIds) delete next[id];
+        return next;
+      });
+    }
+  };
+
   const patchRsvp = async (id: string, status: string) => {
     const res = await fetch("/api/admin/rsvps", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, status }),
     });
-    const data = await res.json();
-    setRsvps((data.rsvps || []).filter(hasUsableAdminContact));
-    flash(`Updated ${id}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      flash(data.error || "Couldn’t update status", "warn");
+      return;
+    }
+    applyRsvpList(data);
+    flash("Status updated");
+  };
+
+  const saveRsvpEdit = async (payload: Record<string, unknown>) => {
+    setEditBusy(true);
+    try {
+      const res = await fetch("/api/admin/rsvps", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Couldn’t save that reservation");
+      }
+      applyRsvpList(data);
+      setEditingRsvp(null);
+      const name =
+        typeof payload.fullName === "string" && payload.fullName.trim()
+          ? payload.fullName.trim()
+          : "guest";
+      flash(`Saved ${name}`);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const confirmDeleteRsvps = async () => {
+    if (!deleteTarget) return;
+    const ids =
+      deleteTarget.mode === "one" ? [deleteTarget.rsvp.id] : deleteTarget.ids;
+    setDeleteBusy(true);
+    try {
+      const res = await fetch("/api/admin/rsvps", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ids.length === 1 ? { id: ids[0] } : { ids }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        flash(data.error || "Couldn’t delete reservation(s)", "warn");
+        return;
+      }
+      const deleted: string[] = Array.isArray(data.deleted) ? data.deleted : ids;
+      applyRsvpList(data, deleted);
+      if (editingRsvp && deleted.includes(editingRsvp.id)) setEditingRsvp(null);
+      const singleName =
+        deleteTarget.mode === "one"
+          ? adminDisplayName(deleteTarget.rsvp) || "guest"
+          : "";
+      setDeleteTarget(null);
+      flash(
+        deleted.length === 1
+          ? `Deleted ${singleName || "guest"}`
+          : `Deleted ${deleted.length} reservations`,
+        "warn",
+      );
+    } finally {
+      setDeleteBusy(false);
+    }
   };
 
   const resend = async (id: string) => {
@@ -676,15 +761,28 @@ export function AdminApp() {
       {tab === "rsvps" && (
         <section className="admin-panel p-5 overflow-x-auto">
           <RsvpCsvExport />
-          <h2 className="text-lg font-bold mb-2 tracking-wide">Who’s coming</h2>
-          <p className="mb-4 text-sm text-violet-100">
-            Door-list headcount:{" "}
-            <strong className="text-neon-green">{partyHeadcount(rsvps)}</strong>
-            <span className="mt-1 block text-xs text-violet-300">
-              People on finished RSVPs who didn’t decline. Sample practice rows don’t count.
-            </span>
-          </p>
-          <table className="w-full text-sm text-left min-w-[720px]">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-lg font-bold mb-2 tracking-wide">Who’s coming</h2>
+              <p className="text-sm text-violet-100">
+                Door-list headcount:{" "}
+                <strong className="text-neon-green">{partyHeadcount(rsvps)}</strong>
+                <span className="mt-1 block text-xs text-violet-300">
+                  People on finished RSVPs who didn’t decline. Sample practice rows don’t count.
+                </span>
+              </p>
+            </div>
+            {selected.length > 0 && (
+              <button
+                type="button"
+                className="admin-rsvp-delete-confirm-btn text-xs px-4 py-2 shrink-0"
+                onClick={() => setDeleteTarget({ mode: "bulk", ids: [...selected] })}
+              >
+                Delete selected ({selected.length})
+              </button>
+            )}
+          </div>
+          <table className="w-full text-sm text-left min-w-[800px]">
             <thead className="text-violet-300 text-xs uppercase tracking-wider">
               <tr>
                 <th className="py-2 pr-2">Sel</th>
@@ -755,43 +853,98 @@ export function AdminApp() {
                   <td className="py-2 pr-2">{r.email || "—"}</td>
                   <td className="py-2 pr-2">{r.phone || "—"}</td>
                   <td className="py-2">
-                    {!r.email?.trim() ? (
-                      <span className="text-violet-500">—</span>
-                    ) : (
-                      (() => {
-                        const state = resendState[r.id];
-                        const busy = state === "sending";
-                        const done = state === "sent";
-                        const failed = state === "failed";
-                        const label = busy
-                          ? "Sending…"
-                          : done
-                            ? "Sent"
-                            : failed
-                              ? "Failed"
-                              : "Resend email";
-                        return (
-                          <button
-                            type="button"
-                            className={`admin-resend-btn${done ? " admin-resend-btn--sent" : ""}${
-                              failed ? " admin-resend-btn--failed" : ""
-                            }${busy ? " admin-resend-btn--busy" : ""}`}
-                            onClick={() => resend(r.id)}
-                            disabled={busy || done}
-                            aria-busy={busy || undefined}
-                            aria-live={busy || done || failed ? "polite" : undefined}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })()
-                    )}
+                    <div className="admin-rsvp-row-actions">
+                      <button
+                        type="button"
+                        className="admin-rsvp-action-btn"
+                        onClick={() => setEditingRsvp(r)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-rsvp-action-btn admin-rsvp-action-btn--danger"
+                        onClick={() => setDeleteTarget({ mode: "one", rsvp: r })}
+                      >
+                        Delete
+                      </button>
+                      {!r.email?.trim() ? null : (
+                        (() => {
+                          const state = resendState[r.id];
+                          const busy = state === "sending";
+                          const done = state === "sent";
+                          const failed = state === "failed";
+                          const label = busy
+                            ? "Sending…"
+                            : done
+                              ? "Sent"
+                              : failed
+                                ? "Failed"
+                                : "Resend email";
+                          return (
+                            <button
+                              type="button"
+                              className={`admin-resend-btn${done ? " admin-resend-btn--sent" : ""}${
+                                failed ? " admin-resend-btn--failed" : ""
+                              }${busy ? " admin-resend-btn--busy" : ""}`}
+                              onClick={() => resend(r.id)}
+                              disabled={busy || done}
+                              aria-busy={busy || undefined}
+                              aria-live={busy || done || failed ? "polite" : undefined}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })()
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </section>
+      )}
+
+      {editingRsvp && (
+        <RsvpEditModal
+          key={editingRsvp.id}
+          rsvp={editingRsvp}
+          busy={editBusy}
+          onCancel={() => {
+            if (!editBusy) setEditingRsvp(null);
+          }}
+          onSave={saveRsvpEdit}
+        />
+      )}
+
+      {deleteTarget && (
+        <RsvpDeleteConfirm
+          title={
+            deleteTarget.mode === "one"
+              ? "Delete this reservation?"
+              : "Delete selected reservations?"
+          }
+          message={
+            deleteTarget.mode === "one"
+              ? `This permanently removes ${
+                  adminDisplayName(deleteTarget.rsvp) || "this guest"
+                } from the guest list. You can’t undo this.`
+              : `This permanently removes ${deleteTarget.ids.length} selected reservation${
+                  deleteTarget.ids.length === 1 ? "" : "s"
+                } from the guest list. You can’t undo this.`
+          }
+          confirmLabel={
+            deleteTarget.mode === "one"
+              ? "Delete reservation"
+              : `Delete ${deleteTarget.ids.length} selected`
+          }
+          busy={deleteBusy}
+          onCancel={() => {
+            if (!deleteBusy) setDeleteTarget(null);
+          }}
+          onConfirm={() => void confirmDeleteRsvps()}
+        />
       )}
 
       {tab === "content" && content && (

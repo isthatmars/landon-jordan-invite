@@ -235,6 +235,33 @@
   border-color: #c6ff00;
   box-shadow: 0 0 16px rgba(198, 255, 0, 0.4);
 }
+/* Closed slideshow / gallery-add controls — stay visible, look blacked out */
+.booth-btn.is-closed {
+  color: rgba(255, 255, 255, 0.38);
+  background: linear-gradient(180deg, #1a1a1a, #050505);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+  filter: grayscale(1) brightness(0.55);
+  cursor: pointer;
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: rgba(255, 255, 255, 0.35);
+}
+.booth-btn.is-closed:hover:not(:disabled) {
+  transform: none;
+  filter: grayscale(1) brightness(0.62);
+}
+.booth-btn.is-closed:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.35);
+  outline-offset: 2px;
+}
+.booth-closed-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.45);
+  line-height: 1.35;
+}
 .booth-btn-stack {
   display: flex;
   flex-direction: column;

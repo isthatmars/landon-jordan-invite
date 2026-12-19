@@ -7,11 +7,31 @@ import {
 } from "@/lib/booth/anon";
 import { boothDraftExpiresAt } from "@/lib/booth/draft";
 import { getTemp, markTempDeleted, upsertPhoto } from "@/lib/booth/db";
+import {
+  PARTY_SLIDESHOW_CLOSED,
+  PARTY_SLIDESHOW_CLOSED_MESSAGE,
+} from "@/lib/booth/galleryClosed";
 import { sanitizeImage } from "@/lib/booth/polaroid";
 import { readBoothSessionFromRequest } from "@/lib/booth/session";
 import { deleteObject, getObject, makeStoredRef, parseStoredRef, putObject } from "@/lib/booth/storage";
 
+/**
+ * Already-80s throwback path exists to feed the party slideshow/gallery.
+ * When slideshow intake is closed, refuse the whole path (create + submit).
+ */
 export async function POST(request: Request) {
+  if (PARTY_SLIDESHOW_CLOSED) {
+    return NextResponse.json(
+      {
+        ok: false,
+        closed: true,
+        error: PARTY_SLIDESHOW_CLOSED_MESSAGE,
+        message: PARTY_SLIDESHOW_CLOSED_MESSAGE,
+      },
+      { status: 403 },
+    );
+  }
+
   const auth = await readBoothSessionFromRequest(request);
   const anon = auth ? null : resolveAnonIdentity(request);
   const guestEmail = auth?.guest.email || anon!.email;
